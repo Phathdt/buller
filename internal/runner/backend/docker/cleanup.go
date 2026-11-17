@@ -56,9 +56,11 @@ func cleanup(cli *client.Client, containerID, networkID, workspaceDir string, lo
 		logger.Info().Str("container_id", shortID(containerID)).Msg("container removed")
 	}
 
-	// Remove network
-	if err := removeJobNetwork(cleanupCtx, cli, networkID, logger); err != nil {
-		logger.Warn().Err(err).Str("network_id", shortID(networkID)).Msg("failed to remove network")
+	// Remove network (if exists)
+	if networkID != "" {
+		if err := removeJobNetwork(cleanupCtx, cli, networkID, logger); err != nil {
+			logger.Warn().Err(err).Str("network_id", shortID(networkID)).Msg("failed to remove network")
+		}
 	}
 
 	// Remove workspace directory

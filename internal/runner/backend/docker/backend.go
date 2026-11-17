@@ -61,13 +61,25 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	if err := os.MkdirAll(workspaceDir, 0755); err != nil {
 		return fmt.Errorf("failed to create workspace directory: %w", err)
 	}
+
+	// Change ownership to UID 1000 for non-root container (Phase 4)
+	if err := os.Chown(workspaceDir, 1000, 1000); err != nil {
+		b.logger.Warn().Err(err).Msg("failed to chown workspace (may not have permission)")
+	}
+
 	b.logger.Info().Int64("job_id", job.ID).Str("workspace", workspaceDir).Msg("workspace created")
 
-	// Step 2: Create per-job bridge network
-	networkID, err := createJobNetwork(ctx, b.client, job.ID, b.logger)
-	if err != nil {
-		os.RemoveAll(workspaceDir)
-		return fmt.Errorf("failed to create job network: %w", err)
+	// Step 2: Create per-job bridge network (conditional based on NetworkMode)
+	var networkID string
+	if b.config.NetworkMode == "bridge" {
+		netID, err := createJobNetwork(ctx, b.client, job.ID, b.logger)
+		if err != nil {
+			os.RemoveAll(workspaceDir)
+			return fmt.Errorf("failed to create job network: %w", err)
+		}
+		networkID = netID
+	} else {
+		b.logger.Info().Msg("network isolation enabled (mode=none)")
 	}
 
 	// Ensure cleanup happens even on error or timeout
@@ -78,17 +90,26 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 		} else {
 			// If container wasn't created, still clean up network and workspace
 			cleanupCtx := context.Background()
-			removeJobNetwork(cleanupCtx, b.client, networkID, b.logger)
+			if networkID != "" {
+				removeJobNetwork(cleanupCtx, b.client, networkID, b.logger)
+			}
 			os.RemoveAll(workspaceDir)
 		}
 	}()
 
-	// Step 3: Pull image if not present
-	if err := b.ensureImage(ctx); err != nil {
+	// Step 3: Determine image to use (workflow.Image or config default)
+	image := b.config.Image
+	if workflow.Image != "" {
+		image = workflow.Image
+		b.logger.Info().Str("image", image).Msg("using workflow-specified image")
+	}
+
+	// Step 4: Pull image if not present
+	if err := b.ensureImage(ctx, image); err != nil {
 		return fmt.Errorf("failed to ensure image: %w", err)
 	}
 
-	// Step 4: Create container with resources, security, and labels
+	// Step 5: Create container with resources, security, and labels
 	containerName := fmt.Sprintf("buller-job-%d", job.ID)
 	networkName := fmt.Sprintf("buller-job-%d", job.ID)
 	labels := map[string]string{
@@ -97,8 +118,8 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 		"buller.runner.id": b.config.RunnerID,
 	}
 
-	containerConfig := buildContainerConfig(b.config.Image, labels)
-	hostConfig := buildHostConfig(workspaceDir, networkName, b.config)
+	containerConfig := buildContainerConfig(image, labels)
+	hostConfig := buildHostConfig(workspaceDir, b.config)
 
 	resp, err := b.client.ContainerCreate(
 		ctx,
@@ -116,7 +137,15 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	containerID = resp.ID
 	b.logger.Info().Int64("job_id", job.ID).Str("container_id", shortID(containerID)).Msg("container created")
 
-	// Step 5: Start container
+	// Connect to bridge network if NetworkMode is bridge
+	if networkID != "" {
+		if err := b.client.NetworkConnect(ctx, networkID, containerID, nil); err != nil {
+			return fmt.Errorf("failed to connect container to network: %w", err)
+		}
+		b.logger.Info().Str("network", networkName).Msg("container connected to network")
+	}
+
+	// Step 6: Start container
 	if err := b.client.ContainerStart(ctx, containerID, types.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("failed to start container: %w", err)
 	}
@@ -145,7 +174,7 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 }
 
 // ensureImage pulls the container image if it doesn't exist locally
-func (b *DockerBackend) ensureImage(ctx context.Context) error {
+func (b *DockerBackend) ensureImage(ctx context.Context, image string) error {
 	images, err := b.client.ImageList(ctx, types.ImageListOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to list images: %w", err)
@@ -155,7 +184,7 @@ func (b *DockerBackend) ensureImage(ctx context.Context) error {
 	imageExists := false
 	for _, img := range images {
 		for _, tag := range img.RepoTags {
-			if tag == b.config.Image {
+			if tag == image {
 				imageExists = true
 				break
 			}
@@ -166,8 +195,8 @@ func (b *DockerBackend) ensureImage(ctx context.Context) error {
 	}
 
 	if !imageExists {
-		b.logger.Info().Str("image", b.config.Image).Msg("pulling container image")
-		reader, err := b.client.ImagePull(ctx, b.config.Image, types.ImagePullOptions{})
+		b.logger.Info().Str("image", image).Msg("pulling container image")
+		reader, err := b.client.ImagePull(ctx, image, types.ImagePullOptions{})
 		if err != nil {
 			return fmt.Errorf("failed to pull image: %w", err)
 		}
@@ -178,7 +207,7 @@ func (b *DockerBackend) ensureImage(ctx context.Context) error {
 			return fmt.Errorf("failed to read image pull output: %w", err)
 		}
 
-		b.logger.Info().Str("image", b.config.Image).Msg("image pulled successfully")
+		b.logger.Info().Str("image", image).Msg("image pulled successfully")
 	}
 
 	return nil

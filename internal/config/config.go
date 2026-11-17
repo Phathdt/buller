@@ -13,10 +13,11 @@ type Config struct {
 	Backend     string // "docker" or "kubernetes"
 
 	// Docker-specific configuration
-	DockerImage     string  // Default: "ubuntu:22.04"
-	DockerCPUs      float64 // Default: 2.0
-	DockerMemoryGB  int64   // Default: 2
-	DockerPidsLimit int64   // Default: 1024
+	DockerImage       string  // Default: "ubuntu:22.04"
+	DockerCPUs        float64 // Default: 2.0
+	DockerMemoryGB    int64   // Default: 2
+	DockerPidsLimit   int64   // Default: 1024
+	DockerNetworkMode string  // Default: "bridge", can be "none"
 }
 
 // Load reads configuration from environment variables
@@ -25,11 +26,12 @@ func Load() *Config {
 		DatabaseURL:     getEnv("DATABASE_URL", "postgres://buller:buller_password@localhost:5432/buller?sslmode=disable"),
 		Port:            getEnv("PORT", "8080"),
 		RunnerName:      getEnv("RUNNER_NAME", ""),
-		Backend:         getEnv("BULLER_BACKEND", "docker"),
-		DockerImage:     getEnv("BULLER_DOCKER_IMAGE", "ubuntu:22.04"),
-		DockerCPUs:      getEnvFloat("BULLER_DOCKER_CPUS", 2.0),
-		DockerMemoryGB:  getEnvInt("BULLER_DOCKER_MEMORY_GB", 2),
-		DockerPidsLimit: getEnvInt("BULLER_DOCKER_PIDS_LIMIT", 1024),
+		Backend:           getEnv("BULLER_BACKEND", "docker"),
+		DockerImage:       getEnv("BULLER_DOCKER_IMAGE", "ubuntu:22.04"),
+		DockerCPUs:        getEnvFloat("BULLER_DOCKER_CPUS", 2.0),
+		DockerMemoryGB:    getEnvInt("BULLER_DOCKER_MEMORY_GB", 2),
+		DockerPidsLimit:   getEnvInt("BULLER_DOCKER_PIDS_LIMIT", 1024),
+		DockerNetworkMode: getEnv("BULLER_DOCKER_NETWORK_MODE", "bridge"),
 	}
 }
 

@@ -378,6 +378,43 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 	return items, nil
 }
 
+const requeueExpiredJobs = `-- name: RequeueExpiredJobs :many
+UPDATE jobs
+SET
+  status = 'queued',
+  runner_id = NULL,
+  lease_until = NULL,
+  updated_at = now()
+WHERE status = 'running'
+  AND lease_until < now()
+RETURNING id, name
+`
+
+type RequeueExpiredJobsRow struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func (q *Queries) RequeueExpiredJobs(ctx context.Context) ([]RequeueExpiredJobsRow, error) {
+	rows, err := q.db.Query(ctx, requeueExpiredJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequeueExpiredJobsRow{}
+	for rows.Next() {
+		var i RequeueExpiredJobsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requeueJob = `-- name: RequeueJob :exec
 UPDATE jobs
 SET status = 'queued',

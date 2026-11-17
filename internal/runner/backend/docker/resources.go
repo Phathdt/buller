@@ -12,6 +12,7 @@ func buildContainerConfig(image string, labels map[string]string) *container.Con
 		Image:        image,
 		WorkingDir:   "/workspace",
 		Labels:       labels,
+		User:         "1000:1000", // Non-root user (Phase 4)
 		Tty:          false,
 		AttachStdout: false, // We use exec for output
 		AttachStderr: false,
@@ -21,13 +22,12 @@ func buildContainerConfig(image string, labels map[string]string) *container.Con
 }
 
 // buildHostConfig creates host config with resources and security.
-// The job network must be attached at creation time: Docker refuses to connect
-// a container that was created in "none" mode to a bridge network.
-func buildHostConfig(workspaceHost, networkName string, cfg DockerConfig) *container.HostConfig {
+// NetworkMode is set based on cfg.NetworkMode: "none" for isolation or "bridge".
+func buildHostConfig(workspaceHost string, cfg DockerConfig) *container.HostConfig {
 	// Helper function for int64 pointer
 	ptr := func(i int64) *int64 { return &i }
 
-	return &container.HostConfig{
+	hostCfg := &container.HostConfig{
 		// Resource limits
 		Resources: container.Resources{
 			NanoCPUs:  int64(cfg.CPUs * 1_000_000_000),   // Convert CPUs to NanoCPUs
@@ -48,9 +48,6 @@ func buildHostConfig(workspaceHost, networkName string, cfg DockerConfig) *conta
 
 		// Use default seccomp profile (no override needed)
 
-		// Attach the per-job bridge network at creation
-		NetworkMode: container.NetworkMode(networkName),
-
 		// Logging
 		LogConfig: container.LogConfig{
 			Type: "json-file",
@@ -59,4 +56,12 @@ func buildHostConfig(workspaceHost, networkName string, cfg DockerConfig) *conta
 		// Never auto-remove - we manage cleanup to preserve logs
 		AutoRemove: false,
 	}
+
+	// Set network mode based on configuration
+	if cfg.NetworkMode == "none" {
+		hostCfg.NetworkMode = container.NetworkMode("none")
+	}
+	// else: leave default (will connect to bridge network after creation)
+
+	return hostCfg
 }

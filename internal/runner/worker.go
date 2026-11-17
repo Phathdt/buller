@@ -44,6 +44,7 @@ func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zero
 		cfg.DockerCPUs,
 		cfg.DockerMemoryGB,
 		cfg.DockerPidsLimit,
+		cfg.DockerNetworkMode, // NEW: Network mode
 	)
 
 	jobBackend, err := backend.NewBackend(cfg.Backend, db, dockerCfg, logger)
@@ -90,6 +91,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	defer heartbeatCancel()
 
 	go w.heartbeatLoop(heartbeatCtx)
+
+	// Start lease reaper goroutine
+	go w.startLeaseReaper(heartbeatCtx)
 
 	// Setup signal handling for graceful shutdown
 	sigCh := make(chan os.Signal, 1)
@@ -162,6 +166,31 @@ func (w *Worker) heartbeatLoop(ctx context.Context) {
 				Hostname: hostname,
 			}); err != nil {
 				w.logger.Warn().Err(err).Msg("failed to send heartbeat")
+			}
+		}
+	}
+}
+
+// startLeaseReaper periodically requeues jobs with expired leases
+func (w *Worker) startLeaseReaper(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			jobs, err := w.db.Queries.RequeueExpiredJobs(ctx)
+			if err != nil {
+				w.logger.Warn().Err(err).Msg("lease reaper failed")
+				continue
+			}
+			if len(jobs) > 0 {
+				w.logger.Info().Int("count", len(jobs)).Msg("requeued expired jobs")
+				for _, job := range jobs {
+					w.logger.Debug().Int64("job_id", job.ID).Str("name", job.Name).Msg("requeued job")
+				}
 			}
 		}
 	}

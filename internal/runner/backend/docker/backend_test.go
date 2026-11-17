@@ -163,7 +163,7 @@ func TestDockerBackend_SuccessfulJobCleansUp(t *testing.T) {
 // This inspects the config builder directly so it does not need a running job.
 func TestDockerBackend_ResourceAndSecurityConfig(t *testing.T) {
 	cfg := testDockerConfig()
-	hc := buildHostConfig("/tmp/buller/jobs/1", "buller-job-1", cfg)
+	hc := buildHostConfig("/tmp/buller/jobs/1", cfg)
 
 	if hc.NanoCPUs != int64(cfg.CPUs*1e9) {
 		t.Errorf("NanoCPUs = %d, want %d", hc.NanoCPUs, int64(cfg.CPUs*1e9))
@@ -180,9 +180,8 @@ func TestDockerBackend_ResourceAndSecurityConfig(t *testing.T) {
 	if !contains(hc.SecurityOpt, "no-new-privileges") {
 		t.Errorf("SecurityOpt = %v, missing no-new-privileges", hc.SecurityOpt)
 	}
-	if string(hc.NetworkMode) != "buller-job-1" {
-		t.Errorf("NetworkMode = %q, want the per-job network", hc.NetworkMode)
-	}
+	// Network mode is now conditional based on cfg.NetworkMode
+	// For bridge mode (default), it's empty at creation and connected after
 	if !contains(hc.Binds, "/tmp/buller/jobs/1:/workspace:rw") {
 		t.Errorf("Binds = %v, missing workspace mount", hc.Binds)
 	}

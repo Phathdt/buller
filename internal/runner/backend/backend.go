@@ -37,12 +37,13 @@ func NewBackend(backendType string, db *database.DB, dockerCfg docker.DockerConf
 
 // DockerConfig builds the Docker backend configuration from the runner ID and
 // the values loaded from the environment.
-func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64) docker.DockerConfig {
+func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64, networkMode string) docker.DockerConfig {
 	return docker.DockerConfig{
-		Image:     image,
-		CPUs:      cpus,
-		MemoryGB:  memoryGB,
-		PidsLimit: pidsLimit,
-		RunnerID:  runnerID,
+		Image:       image,
+		CPUs:        cpus,
+		MemoryGB:    memoryGB,
+		PidsLimit:   pidsLimit,
+		NetworkMode: networkMode,
+		RunnerID:    runnerID,
 	}
 }

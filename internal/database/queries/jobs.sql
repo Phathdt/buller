@@ -59,6 +59,17 @@ WHERE id = $1
   AND runner_id = $3
   AND attempt = $4;
 
+-- name: RequeueExpiredJobs :many
+UPDATE jobs
+SET
+  status = 'queued',
+  runner_id = NULL,
+  lease_until = NULL,
+  updated_at = now()
+WHERE status = 'running'
+  AND lease_until < now()
+RETURNING id, name;
+
 -- name: RequeueJob :exec
 UPDATE jobs
 SET status = 'queued',
