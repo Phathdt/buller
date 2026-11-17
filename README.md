@@ -4,6 +4,30 @@ POC job queue system tương tự GitHub Actions với Control Plane API, Runner
 
 ## Architecture
 
+Buller uses a pluggable backend architecture for job execution:
+
+- **Control Plane:** REST API, job management, PostgreSQL database
+- **Runner:** Claims jobs, executes via pluggable backend
+- **Backend Interface:** Environment-specific execution
+  - **DockerBackend:** Isolated containers (local dev) - *implemented*
+  - **KubernetesBackend:** K8s pods (production) - *planned*
+
+### Docker Backend (Local Development)
+
+Jobs run in isolated Docker containers with:
+- Resource limits (CPU, memory, process count)
+- Security boundaries (no capabilities, no privilege escalation)
+- Per-job network isolation
+- Ephemeral workspace
+
+See [docs/docker-backend.md](docs/docker-backend.md) for details.
+
+### Kubernetes Backend (Production)
+
+Coming soon. Will execute jobs in Kubernetes pods with native K8s resource management.
+
+### System Flow
+
 ```
 ┌─────────────┐        ┌─────────────────┐
 │   curl      │        │   React Web UI  │
@@ -14,7 +38,7 @@ POC job queue system tương tự GitHub Actions với Control Plane API, Runner
        │                        │
        ▼                        ▼
 ┌──────────────────────────────────────────┐
-│         Control Plane (Gin API)          │
+│         Control Plane (Fiber API)        │
 │  - Job enqueue with env vars             │
 │  - Job status queries                    │
 │  - Real-time log streaming (SSE)         │
@@ -34,9 +58,18 @@ POC job queue system tương tự GitHub Actions với Control Plane API, Runner
 │     Runner Workers (3 instances)         │
 │  - Auto-generated UUID                   │
 │  - Pull jobs with atomic claiming        │
-│  - Execute steps with env injection      │
+│  - Execute via Backend interface         │
 │  - Heartbeat lease renewal (30s)         │
 │  - 6-hour timeout                        │
+└──────────────────────────────────────────┘
+             │
+             ▼
+┌──────────────────────────────────────────┐
+│       Docker Backend (per job)           │
+│  - Isolated container                    │
+│  - Resource limits (CPU/RAM/PIDs)        │
+│  - Security constraints (no caps)        │
+│  - Per-job network                       │
 └──────────────────────────────────────────┘
 ```
 

@@ -40,6 +40,33 @@ services:
       dockerfile: Dockerfile.runner
     environment:
       DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
+
+      # Use Docker backend for local development
+      # For production, use BULLER_BACKEND=kubernetes instead
+      BULLER_BACKEND: docker
+
+      # Docker backend configuration
+      # Base image for job containers
+      BULLER_DOCKER_IMAGE: ubuntu:22.04
+      # CPU limit per job (float)
+      BULLER_DOCKER_CPUS: 2.0
+      # Memory limit per job (GB)
+      BULLER_DOCKER_MEMORY_GB: 2
+      # Max processes per job
+      BULLER_DOCKER_PIDS_LIMIT: 1024
+    volumes:
+      # Docker socket for container management
+      # SECURITY WARNING: Grants root-equivalent host access
+      # - Runner can create/destroy any containers
+      # - Runner can mount any host paths
+      # - Not truly isolated by :ro flag (API permissions unrestricted)
+      # Production deployments should use Kubernetes backend instead
+      - /var/run/docker.sock:/var/run/docker.sock
+
+      # Workspace directory shared with job containers
+      # Must be consistent between runner container and Docker daemon
+      # Job containers bind-mount subdirectories from here
+      - /tmp/buller:/tmp/buller
     depends_on:
       postgres:
         condition: service_healthy

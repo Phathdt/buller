@@ -6,10 +6,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/docker/docker/client"
 	"github.com/google/uuid"
 	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/runner"
+	"github.com/phathdt/buller/internal/runner/backend/docker"
 	"github.com/rs/zerolog"
 )
 
@@ -51,8 +53,17 @@ func main() {
 
 	logger.Info().Msg("database connected")
 
+	// Remove containers left behind by runners that are no longer active
+	if cfg.Backend == "docker" {
+		cleanupStaleDockerContainers(ctx, db, logger)
+	}
+
 	// Create and start worker
-	w := runner.NewWorker(db, runnerID, logger)
+	w, err := runner.NewWorker(db, runnerID, cfg, logger)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("failed to create worker")
+	}
+	defer w.Close()
 
 	if err := w.Start(ctx); err != nil {
 		logger.Error().Err(err).Msg("worker stopped with error")
@@ -60,6 +71,32 @@ func main() {
 	}
 
 	logger.Info().Msg("runner shutdown complete")
+}
+
+// cleanupStaleDockerContainers removes buller containers whose owning runner is
+// no longer active. Failures are logged and do not stop the runner.
+func cleanupStaleDockerContainers(ctx context.Context, db *database.DB, logger zerolog.Logger) {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		logger.Warn().Err(err).Msg("skipping stale container cleanup: failed to create Docker client")
+		return
+	}
+	defer cli.Close()
+
+	runners, err := db.Queries.GetActiveRunners(ctx)
+	if err != nil {
+		logger.Warn().Err(err).Msg("skipping stale container cleanup: failed to list active runners")
+		return
+	}
+
+	activeRunnerIDs := make(map[string]bool, len(runners))
+	for _, r := range runners {
+		activeRunnerIDs[r.ID] = true
+	}
+
+	if err := docker.CleanupStaleContainers(ctx, cli, activeRunnerIDs, logger); err != nil {
+		logger.Warn().Err(err).Msg("stale container cleanup failed")
+	}
 }
 
 // maskDatabaseURL masks sensitive parts of the database URL for logging

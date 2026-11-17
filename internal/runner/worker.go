@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/database/sqlc"
+	"github.com/phathdt/buller/internal/runner/backend"
 	"github.com/rs/zerolog"
 )
 
@@ -29,18 +31,41 @@ const (
 type Worker struct {
 	db       *database.DB
 	runnerID string
+	backend  backend.Backend
 	logger   zerolog.Logger
 	stopCh   chan struct{}
 }
 
-// NewWorker creates a new worker instance
-func NewWorker(db *database.DB, runnerID string, logger zerolog.Logger) *Worker {
+// NewWorker creates a new worker instance with the configured execution backend
+func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zerolog.Logger) (*Worker, error) {
+	dockerCfg := backend.DockerConfig(
+		runnerID,
+		cfg.DockerImage,
+		cfg.DockerCPUs,
+		cfg.DockerMemoryGB,
+		cfg.DockerPidsLimit,
+	)
+
+	jobBackend, err := backend.NewBackend(cfg.Backend, db, dockerCfg, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create backend: %w", err)
+	}
+
 	return &Worker{
 		db:       db,
 		runnerID: runnerID,
+		backend:  jobBackend,
 		logger:   logger.With().Str("runner_id", runnerID).Str("component", "worker").Logger(),
 		stopCh:   make(chan struct{}),
+	}, nil
+}
+
+// Close releases backend resources
+func (w *Worker) Close() error {
+	if w.backend != nil {
+		return w.backend.Close()
 	}
+	return nil
 }
 
 // Start begins the worker main loop
@@ -186,8 +211,7 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 		return fmt.Errorf("failed to parse workflow: %w", err)
 	}
 
-	executor := NewExecutor(w.db, w.logger)
-	if err := executor.Execute(jobCtx, job, workflow); err != nil {
+	if err := w.backend.Execute(jobCtx, job, workflow); err != nil {
 		// Check if should retry
 		if job.Attempt < job.MaxAttempts {
 			w.logger.Warn().Int64("job_id", job.ID).Int("attempt", job.Attempt).Msg("job failed, will retry")

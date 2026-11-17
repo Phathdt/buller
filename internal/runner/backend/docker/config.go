@@ -1,0 +1,20 @@
+package docker
+
+// DockerConfig holds configuration for Docker backend
+type DockerConfig struct {
+	Image     string  // Container base image (default: ubuntu:22.04)
+	CPUs      float64 // CPU limit (default: 2.0)
+	MemoryGB  int64   // Memory limit in GB (default: 2)
+	PidsLimit int64   // Max PIDs/processes (default: 1024)
+	RunnerID  string  // Owning runner; used to scope stale-container cleanup
+}
+
+// DefaultDockerConfig returns default Docker backend configuration
+func DefaultDockerConfig() DockerConfig {
+	return DockerConfig{
+		Image:     "ubuntu:22.04",
+		CPUs:      2.0,
+		MemoryGB:  2,
+		PidsLimit: 1024,
+	}
+}
