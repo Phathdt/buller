@@ -1,24 +1,30 @@
 # Build stage
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Copy package files
-COPY web/package*.json ./
+# Install pnpm
+RUN corepack enable && corepack prepare pnpm@latest --activate
 
-# Install dependencies
-RUN npm ci
+# Copy package files
+COPY web/package.json web/pnpm-lock.yaml ./
+
+# Install dependencies (skip postinstall scripts, not needed)
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+# Copy OpenAPI spec (needed for orval)
+COPY openapi.yaml ../openapi.yaml
 
 # Copy source code
 COPY web/ .
 
-# Build
-RUN npm run build
+# Generate API client and build (this runs all necessary compilation)
+RUN pnpm build
 
 # Runtime stage
 FROM nginx:alpine
 
-# Copy built files
+# Copy built files from builder
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Copy nginx config

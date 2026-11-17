@@ -2,7 +2,7 @@ package models
 
 // Workflow represents the parsed YAML workflow
 type Workflow struct {
-	Name string              `yaml:"name"`
+	Name string                 `yaml:"name"`
 	Jobs map[string]WorkflowJob `yaml:"jobs"`
 }
 

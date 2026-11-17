@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	notifyChannel   = "job_queue_channel"
-	notifyTimeout   = 60 * time.Second
-	pollInterval    = 5 * time.Second
-	jobTimeout      = 6 * time.Hour
-	leaseDuration   = 60 * time.Second
-	maxBackoffDelay = 1 * time.Hour
+	notifyChannel     = "job_queue_channel"
+	notifyTimeout     = 60 * time.Second
+	pollInterval      = 5 * time.Second
+	jobTimeout        = 6 * time.Hour
+	leaseDuration     = 60 * time.Second
+	maxBackoffDelay   = 1 * time.Hour
+	heartbeatInterval = 10 * time.Second
 )
 
 // Worker represents a job runner worker
@@ -45,6 +46,25 @@ func NewWorker(db *database.DB, runnerID string, logger zerolog.Logger) *Worker 
 // Start begins the worker main loop
 func (w *Worker) Start(ctx context.Context) error {
 	w.logger.Info().Msg("worker starting")
+
+	// Register runner in database
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown"
+	}
+
+	if err := w.db.Queries.UpsertRunner(ctx, sqlc.UpsertRunnerParams{
+		ID:       w.runnerID,
+		Hostname: hostname,
+	}); err != nil {
+		w.logger.Warn().Err(err).Msg("failed to register runner")
+	}
+
+	// Start heartbeat goroutine
+	heartbeatCtx, heartbeatCancel := context.WithCancel(ctx)
+	defer heartbeatCancel()
+
+	go w.heartbeatLoop(heartbeatCtx)
 
 	// Setup signal handling for graceful shutdown
 	sigCh := make(chan os.Signal, 1)
@@ -93,6 +113,31 @@ func (w *Worker) Start(ctx context.Context) error {
 
 			// No notification, poll
 			time.Sleep(pollInterval)
+		}
+	}
+}
+
+// heartbeatLoop sends periodic heartbeats to keep runner status updated
+func (w *Worker) heartbeatLoop(ctx context.Context) {
+	ticker := time.NewTicker(heartbeatInterval)
+	defer ticker.Stop()
+
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown"
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := w.db.Queries.UpsertRunner(ctx, sqlc.UpsertRunnerParams{
+				ID:       w.runnerID,
+				Hostname: hostname,
+			}); err != nil {
+				w.logger.Warn().Err(err).Msg("failed to send heartbeat")
+			}
 		}
 	}
 }
@@ -191,7 +236,7 @@ func (w *Worker) startHeartbeat(ctx context.Context, jobID int64, attempt int) {
 	}
 }
 
-// updateJobSuccess marks job as successful
+// updateJobSuccess marks job as successful and increments runner stats
 func (w *Worker) updateJobSuccess(ctx context.Context, jobID int64) {
 	err := w.db.Queries.UpdateJobStatus(ctx, sqlc.UpdateJobStatusParams{
 		ID:        jobID,
@@ -200,10 +245,16 @@ func (w *Worker) updateJobSuccess(ctx context.Context, jobID int64) {
 	})
 	if err != nil {
 		w.logger.Error().Err(err).Int64("job_id", jobID).Msg("failed to update job status to success")
+		return
+	}
+
+	// Increment runner completed jobs counter
+	if err := w.db.Queries.IncrementRunnerJobCompleted(ctx, w.runnerID); err != nil {
+		w.logger.Warn().Err(err).Msg("failed to increment runner job completed counter")
 	}
 }
 
-// updateJobFailure marks job as failed
+// updateJobFailure marks job as failed and increments runner stats
 func (w *Worker) updateJobFailure(ctx context.Context, jobID int64, errorMsg string) {
 	err := w.db.Queries.UpdateJobStatus(ctx, sqlc.UpdateJobStatusParams{
 		ID:        jobID,
@@ -212,6 +263,12 @@ func (w *Worker) updateJobFailure(ctx context.Context, jobID int64, errorMsg str
 	})
 	if err != nil {
 		w.logger.Error().Err(err).Int64("job_id", jobID).Msg("failed to update job status to failure")
+		return
+	}
+
+	// Increment runner failed jobs counter
+	if err := w.db.Queries.IncrementRunnerJobFailed(ctx, w.runnerID); err != nil {
+		w.logger.Warn().Err(err).Msg("failed to increment runner job failed counter")
 	}
 }
 

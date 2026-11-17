@@ -3,6 +3,8 @@ package models
 import "time"
 
 // JobStatus represents the state of a job
+//
+//	@name	JobStatus
 type JobStatus string
 
 const (
@@ -13,6 +15,8 @@ const (
 )
 
 // Job represents a job in the queue
+//
+//	@name	Job
 type Job struct {
 	ID             int64             `json:"id"`
 	Name           string            `json:"name"`
@@ -34,6 +38,8 @@ type Job struct {
 }
 
 // CreateJobRequest represents the request to create a job
+//
+//	@name	CreateJobRequest
 type CreateJobRequest struct {
 	Name           string            `json:"name" binding:"required"`
 	WorkflowYAML   string            `json:"workflow_yaml" binding:"required"`
@@ -45,6 +51,8 @@ type CreateJobRequest struct {
 }
 
 // JobLog represents a single log line from a job step
+//
+//	@name	JobLog
 type JobLog struct {
 	JobID     int64     `json:"job_id"`
 	Step      string    `json:"step"`

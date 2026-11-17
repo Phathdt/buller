@@ -38,6 +38,8 @@ coverage/
 # Plans and docs (not needed in container)
 plans/
 docs/
+# Exception: OpenAPI spec needed for web frontend build
+!docs/openapi/
 
 # Database data
 *.db

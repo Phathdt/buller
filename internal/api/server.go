@@ -3,83 +3,110 @@ package api
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"github.com/gofiber/fiber/v3"
+	"github.com/oaswrap/spec/adapter/fiberv3openapi"
+	"github.com/oaswrap/spec/option"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/rs/zerolog"
 )
 
 // Server represents the HTTP API server
 type Server struct {
-	router *gin.Engine
-	server *http.Server
+	app    *fiber.App
+	router fiberv3openapi.Generator
 	db     *database.DB
 	logger zerolog.Logger
 }
 
 // New creates a new API server
 func New(db *database.DB, logger zerolog.Logger) *Server {
-	// Set Gin to release mode if not in debug
-	if logger.GetLevel() != zerolog.DebugLevel {
-		gin.SetMode(gin.ReleaseMode)
-	}
-
-	router := gin.New()
-
-	// Add middleware
-	router.Use(gin.Recovery())
-	router.Use(CORSMiddleware())
-
-	// Request logging middleware
-	router.Use(func(c *gin.Context) {
-		start := time.Now()
-		path := c.Request.URL.Path
-		method := c.Request.Method
-
-		c.Next()
-
-		duration := time.Since(start)
-		statusCode := c.Writer.Status()
-
-		logger.Info().
-			Str("method", method).
-			Str("path", path).
-			Int("status", statusCode).
-			Dur("duration", duration).
-			Msg("HTTP request")
+	app := fiber.New(fiber.Config{
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 0, // No timeout for SSE streams
+		IdleTimeout:  60 * time.Second,
 	})
 
 	s := &Server{
-		router: router,
+		app:    app,
 		db:     db,
 		logger: logger,
 	}
 
-	// Register routes
+	// Add middleware
+	s.setupMiddleware()
+
+	// Register routes with OpenAPI
 	s.registerRoutes()
 
 	return s
 }
 
-// registerRoutes sets up all API routes
-func (s *Server) registerRoutes() {
-	api := s.router.Group("/api")
-	{
-		// Job management
-		api.POST("/jobs", s.CreateJobHandler)
-		api.GET("/jobs", s.ListJobsHandler)
-		api.GET("/jobs/:id", s.GetJobHandler)
+// setupMiddleware configures middleware
+func (s *Server) setupMiddleware() {
+	// Recovery middleware
+	s.app.Use(func(c fiber.Ctx) error {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error().Interface("panic", r).Msg("Panic recovered")
+				c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+					"error": "Internal server error",
+				})
+			}
+		}()
+		return c.Next()
+	})
 
-		// Logs
-		api.GET("/jobs/:id/logs", s.GetLogsHandler)
-		api.GET("/jobs/:id/logs/stream", s.StreamLogsHandler)
-	}
+	// CORS middleware
+	s.app.Use(CORSMiddleware())
+
+	// Request logging middleware
+	s.app.Use(func(c fiber.Ctx) error {
+		start := time.Now()
+		path := c.Path()
+		method := c.Method()
+
+		err := c.Next()
+
+		duration := time.Since(start)
+		statusCode := c.Response().StatusCode()
+
+		s.logger.Info().
+			Str("method", method).
+			Str("path", path).
+			Int("status", statusCode).
+			Dur("duration", duration).
+			Msg("HTTP request")
+
+		return err
+	})
+}
+
+// registerRoutes sets up all API routes with OpenAPI documentation
+func (s *Server) registerRoutes() {
+	s.router = fiberv3openapi.NewRouter(s.app,
+		option.WithOpenAPIVersion("3.1.0"),
+		option.WithTitle("Buller Job Queue API"),
+		option.WithVersion("1.0"),
+		option.WithDescription("Type-safe distributed job queue with real-time log streaming and lease-based execution"),
+		option.WithServer("/api"),
+	)
+
+	api := s.router.Group("/api")
+
+	// Job management
+	s.registerJobRoutes(api)
+
+	// Logs
+	s.registerLogRoutes(api)
+
+	// Runners
+	s.registerRunnerRoutes(api)
 
 	// Health check
-	s.router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
+	s.app.Get("/health", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{
 			"status": "healthy",
 		})
 	})
@@ -88,18 +115,9 @@ func (s *Server) registerRoutes() {
 // Start starts the HTTP server
 func (s *Server) Start(port string) error {
 	addr := fmt.Sprintf(":%s", port)
-
-	s.server = &http.Server{
-		Addr:         addr,
-		Handler:      s.router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 0, // No timeout for SSE streams
-		IdleTimeout:  60 * time.Second,
-	}
-
 	s.logger.Info().Str("address", addr).Msg("Starting HTTP server")
 
-	if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := s.app.Listen(addr); err != nil {
 		return fmt.Errorf("failed to start server: %w", err)
 	}
 
@@ -110,8 +128,21 @@ func (s *Server) Start(port string) error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info().Msg("Shutting down HTTP server")
 
-	if err := s.server.Shutdown(ctx); err != nil {
+	if err := s.app.ShutdownWithContext(ctx); err != nil {
 		return fmt.Errorf("failed to shutdown server: %w", err)
+	}
+
+	return nil
+}
+
+// ExportOpenAPI exports the OpenAPI specification to a file
+func (s *Server) ExportOpenAPI(filename string) error {
+	if s.router == nil {
+		return fmt.Errorf("router not initialized")
+	}
+
+	if err := s.router.WriteSchemaTo(filename); err != nil {
+		return fmt.Errorf("write OpenAPI schema: %w", err)
 	}
 
 	return nil

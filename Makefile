@@ -33,6 +33,13 @@ migrate: migrate-up
 sqlc-generate:
 	sqlc generate
 
+# Generate OpenAPI spec
+openapi-generate:
+	go run cmd/control-plane/main.go openapi-export openapi.yaml
+
+# Generate all (sqlc + openapi)
+generate-all: sqlc-generate openapi-generate
+
 # Clean build artifacts
 clean:
 	rm -rf bin/

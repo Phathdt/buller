@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { formatDistanceToNow, format } from 'date-fns';
-import { apiClient, Job } from '../api/client';
+import { useGetJob } from '../api/generated/jobs/jobs';
 import { useLogStream } from '../hooks/use-log-stream';
 import StatusBadge from './status-badge';
 import LogViewer from './log-viewer';
@@ -9,39 +8,14 @@ import LogViewer from './log-viewer';
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
   const jobId = parseInt(id || '0', 10);
-  const [job, setJob] = useState<Job | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+
+  const { data: job, isLoading: loading, error } = useGetJob(String(jobId), {
+    query: {
+      refetchInterval: 2000,
+    },
+  });
+
   const { logs, connected } = useLogStream(jobId);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchJob = async () => {
-      try {
-        const jobData = await apiClient.getJob(jobId);
-        if (isMounted) {
-          setJob(jobData);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : 'Failed to fetch job');
-          setLoading(false);
-        }
-      }
-    };
-
-    fetchJob();
-
-    // Refresh job data every 2 seconds
-    const interval = setInterval(fetchJob, 2000);
-
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, [jobId]);
 
   if (loading) {
     return (
@@ -59,7 +33,7 @@ export default function JobDetail() {
           ← Back to jobs
         </Link>
         <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-          <p className="text-red-800">Error: {error || 'Job not found'}</p>
+          <p className="text-red-800">Error: {error ? 'Failed to load job' : 'Job not found'}</p>
         </div>
       </div>
     );
@@ -99,10 +73,10 @@ export default function JobDetail() {
       <div className="bg-white shadow-sm rounded-lg border border-gray-200 p-6">
         <div className="flex items-start justify-between mb-4">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">{job.name}</h1>
+            <h1 className="text-2xl font-bold text-gray-900">{job.name || 'Unnamed Job'}</h1>
             <p className="text-sm text-gray-500 mt-1">Job #{job.id}</p>
           </div>
-          <StatusBadge status={job.status} />
+          <StatusBadge status={(job.status || 'queued') as 'queued' | 'running' | 'success' | 'failure'} />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
@@ -112,15 +86,19 @@ export default function JobDetail() {
           </div>
           <div>
             <h3 className="text-sm font-medium text-gray-500">Attempt</h3>
-            <p className="mt-1 text-sm text-gray-900">{job.attempt}</p>
+            <p className="mt-1 text-sm text-gray-900">{job.attempt ?? 0}</p>
           </div>
           <div>
             <h3 className="text-sm font-medium text-gray-500">Created</h3>
             <p className="mt-1 text-sm text-gray-900">
-              {format(new Date(job.created_at), 'PPpp')}
-              <span className="text-gray-500 ml-2">
-                ({formatDistanceToNow(new Date(job.created_at), { addSuffix: true })})
-              </span>
+              {job.created_at ? (
+                <>
+                  {format(new Date(job.created_at), 'PPpp')}
+                  <span className="text-gray-500 ml-2">
+                    ({formatDistanceToNow(new Date(job.created_at), { addSuffix: true })})
+                  </span>
+                </>
+              ) : '-'}
             </p>
           </div>
           <div>

@@ -1,5 +1,4 @@
-import { useState, useEffect } from 'react';
-import { apiClient, Job } from '../api/client';
+import { useListJobs } from '../api/generated/jobs/jobs';
 
 interface UseJobsOptions {
   status?: string;
@@ -8,47 +7,18 @@ interface UseJobsOptions {
 }
 
 export function useJobs(options: UseJobsOptions = {}) {
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [total, setTotal] = useState(0);
+  const { refreshInterval = 2000 } = options;
 
-  const { status, limit = 50, refreshInterval = 2000 } = options;
+  const { data, isLoading, error } = useListJobs({
+    query: {
+      refetchInterval: refreshInterval,
+    },
+  });
 
-  useEffect(() => {
-    let isMounted = true;
-    let timeoutId: number;
-
-    const fetchJobs = async () => {
-      try {
-        const response = await apiClient.getJobs({ status, limit });
-        if (isMounted) {
-          setJobs(response.jobs);
-          setTotal(response.total);
-          setError(null);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : 'Failed to fetch jobs');
-          setLoading(false);
-        }
-      }
-    };
-
-    const scheduleNext = () => {
-      timeoutId = window.setTimeout(() => {
-        fetchJobs().then(scheduleNext);
-      }, refreshInterval);
-    };
-
-    fetchJobs().then(scheduleNext);
-
-    return () => {
-      isMounted = false;
-      clearTimeout(timeoutId);
-    };
-  }, [status, limit, refreshInterval]);
-
-  return { jobs, loading, error, total };
+  return {
+    jobs: (data?.jobs || []).filter((job): job is NonNullable<typeof job> => job !== null),
+    loading: isLoading,
+    error: error ? String(error) : null,
+    total: data?.total || 0,
+  };
 }

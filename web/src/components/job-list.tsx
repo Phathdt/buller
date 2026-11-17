@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { useJobs } from '../hooks/use-jobs';
 import StatusBadge from './status-badge';
+import RunnersList from './runners-list';
 
 export default function JobList() {
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -29,7 +30,7 @@ export default function JobList() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Jobs</h1>
         <div className="flex items-center space-x-2">
@@ -37,7 +38,12 @@ export default function JobList() {
         </div>
       </div>
 
-      <div className="flex space-x-2">
+      {/* Runners section */}
+      <RunnersList />
+
+      {/* Job filters and list */}
+      <div className="bg-white shadow-sm rounded-lg border border-gray-200 p-6">
+        <div className="flex space-x-2 mb-4">
         <button
           onClick={() => setStatusFilter('')}
           className={`px-4 py-2 rounded-md text-sm font-medium ${
@@ -134,20 +140,20 @@ export default function JobList() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     <Link to={`/jobs/${job.id}`} className="hover:text-blue-600">
-                      {job.name}
+                      {job.name || 'Unnamed Job'}
                     </Link>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <StatusBadge status={job.status} />
+                    <StatusBadge status={(job.status || 'queued') as 'queued' | 'running' | 'success' | 'failure'} />
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {job.runner_id || '-'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {formatDistanceToNow(new Date(job.created_at), { addSuffix: true })}
+                    {job.created_at ? formatDistanceToNow(new Date(job.created_at), { addSuffix: true }) : '-'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {calculateDuration(job.started_at, job.completed_at)}
+                    {calculateDuration(job.started_at || undefined, job.completed_at || undefined)}
                   </td>
                 </tr>
               ))}
@@ -155,6 +161,7 @@ export default function JobList() {
           </table>
         </div>
       )}
+      </div>
     </div>
   );
 }

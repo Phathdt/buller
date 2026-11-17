@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
 	"github.com/phathdt/buller/internal/api"
 	"github.com/phathdt/buller/internal/config"
@@ -17,8 +15,17 @@ import (
 func main() {
 	// Initialize structured logging
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
-	logger := log.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
+	logger := log.Output(zerolog.ConsoleWriter{Out: os.Stdout})
 
+	// Check for openapi-export command
+	if len(os.Args) > 1 && os.Args[1] == "openapi-export" {
+		if err := exportOpenAPI(); err != nil {
+			logger.Fatal().Err(err).Msg("Failed to export OpenAPI spec")
+		}
+		return
+	}
+
+	// Normal server startup
 	logger.Info().Msg("Starting Buller Control Plane")
 
 	// Load configuration
@@ -40,27 +47,32 @@ func main() {
 	// Create API server
 	server := api.New(db, logger)
 
-	// Start server in a goroutine
-	go func() {
-		if err := server.Start(cfg.Port); err != nil {
-			logger.Fatal().Err(err).Msg("Server failed")
-		}
-	}()
+	// Start server
+	if err := server.Start(cfg.Port); err != nil {
+		logger.Fatal().Err(err).Msg("Server failed")
+	}
+}
 
-	// Wait for interrupt signal to gracefully shutdown the server
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	logger.Info().Msg("Received shutdown signal")
-
-	// Graceful shutdown with 10 second timeout
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		logger.Error().Err(err).Msg("Server shutdown error")
+func exportOpenAPI() error {
+	output := "openapi.yaml"
+	if len(os.Args) > 2 {
+		output = os.Args[2]
 	}
 
-	logger.Info().Msg("Control Plane stopped")
+	// Create temporary logger
+	logger := log.Output(zerolog.ConsoleWriter{Out: os.Stdout})
+
+	// Create minimal DB connection (not used for export)
+	db := &database.DB{}
+
+	// Create API server to register routes
+	server := api.New(db, logger)
+
+	// Export OpenAPI spec
+	if err := server.ExportOpenAPI(output); err != nil {
+		return fmt.Errorf("export OpenAPI spec: %w", err)
+	}
+
+	fmt.Printf("OpenAPI spec written to %s\n", output)
+	return nil
 }

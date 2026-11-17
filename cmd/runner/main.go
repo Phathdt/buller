@@ -27,11 +27,12 @@ func main() {
 	// Load configuration
 	cfg := config.Load()
 
-	// Generate runner ID
-	runnerID := cfg.RunnerName
-	if runnerID == "" {
-		runnerID = fmt.Sprintf("runner-%s", uuid.New().String()[:8])
+	// Generate runner ID from hostname + UUID
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = "unknown"
 	}
+	runnerID := fmt.Sprintf("%s-%s", hostname, uuid.New().String()[:8])
 
 	logger.Info().
 		Str("runner_id", runnerID).

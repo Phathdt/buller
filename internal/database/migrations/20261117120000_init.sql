@@ -56,6 +56,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_runner ON jobs (runner_id, status);
 
 -- LISTEN/NOTIFY trigger for instant job notifications
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION notify_new_job()
 RETURNS trigger AS $$
 BEGIN
@@ -63,6 +64,7 @@ BEGIN
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 
 DROP TRIGGER IF EXISTS job_inserted ON jobs;
 CREATE TRIGGER job_inserted

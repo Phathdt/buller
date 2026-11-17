@@ -41,3 +41,14 @@ type JobLog struct {
 	Line      string             `json:"line"`
 	Stream    string             `json:"stream"`
 }
+
+// Active runners with heartbeat tracking
+type Runner struct {
+	ID        string             `json:"id"`
+	Hostname  string             `json:"hostname"`
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	// Last heartbeat timestamp - runner considered offline if > 30s old
+	LastHeartbeat pgtype.Timestamptz `json:"last_heartbeat"`
+	JobsCompleted int32              `json:"jobs_completed"`
+	JobsFailed    int32              `json:"jobs_failed"`
+}

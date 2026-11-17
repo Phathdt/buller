@@ -34,57 +34,20 @@ services:
     networks:
       - buller-network
 
-  runner-1:
+  runner:
     build:
       context: .
       dockerfile: Dockerfile.runner
     environment:
       DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
-      RUNNER_NAME: runner-1
     depends_on:
       postgres:
         condition: service_healthy
       control-plane:
         condition: service_started
     restart: unless-stopped
-    volumes:
-      - runner1_work:/tmp/work
-    networks:
-      - buller-network
-
-  runner-2:
-    build:
-      context: .
-      dockerfile: Dockerfile.runner
-    environment:
-      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
-      RUNNER_NAME: runner-2
-    depends_on:
-      postgres:
-        condition: service_healthy
-      control-plane:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - runner2_work:/tmp/work
-    networks:
-      - buller-network
-
-  runner-3:
-    build:
-      context: .
-      dockerfile: Dockerfile.runner
-    environment:
-      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
-      RUNNER_NAME: runner-3
-    depends_on:
-      postgres:
-        condition: service_healthy
-      control-plane:
-        condition: service_started
-    restart: unless-stopped
-    volumes:
-      - runner3_work:/tmp/work
+    deploy:
+      replicas: 3
     networks:
       - buller-network
 
@@ -102,9 +65,6 @@ services:
 
 volumes:
   postgres_data:
-  runner1_work:
-  runner2_work:
-  runner3_work:
 
 networks:
   buller-network:
