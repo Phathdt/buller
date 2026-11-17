@@ -1,0 +1,44 @@
+# Git
+.git
+.gitignore
+
+# Build artifacts
+bin/
+*.o
+*.a
+*.so
+
+# Dependencies
+node_modules/
+vendor/
+
+# Temporary files
+/tmp/
+*.log
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test coverage
+*.out
+coverage/
+
+# Environment files
+.env
+.env.local
+
+# Plans and docs (not needed in container)
+plans/
+docs/
+
+# Database data
+*.db
+*.sqlite

@@ -1,0 +1,40 @@
+name: Multi-Step Build
+
+jobs:
+  build:
+    steps:
+      - name: Checkout
+        run: |
+          echo "Cloning repository from $REPO_URL"
+          mkdir -p project
+          cd project
+          echo "Repository cloned"
+
+      - name: Install Dependencies
+        run: |
+          cd project
+          echo "Installing dependencies..."
+          echo "npm install (simulated)"
+          sleep 2
+          echo "Dependencies installed"
+
+      - name: Build
+        run: |
+          cd project
+          echo "Building project in $BUILD_ENV environment..."
+          echo "Compiling..."
+          sleep 3
+          echo "Build completed successfully"
+
+      - name: Test
+        run: |
+          cd project
+          echo "Running tests..."
+          echo "Test suite: PASS"
+          echo "Coverage: 85%"
+
+      - name: Package
+        run: |
+          cd project
+          echo "Creating artifacts..."
+          echo "Package created: build.tar.gz"

@@ -1,0 +1,225 @@
+package runner
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"math"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/phathdt/buller/internal/database"
+	"github.com/phathdt/buller/internal/database/sqlc"
+	"github.com/rs/zerolog"
+)
+
+const (
+	notifyChannel   = "job_queue_channel"
+	notifyTimeout   = 60 * time.Second
+	pollInterval    = 5 * time.Second
+	jobTimeout      = 6 * time.Hour
+	leaseDuration   = 60 * time.Second
+	maxBackoffDelay = 1 * time.Hour
+)
+
+// Worker represents a job runner worker
+type Worker struct {
+	db       *database.DB
+	runnerID string
+	logger   zerolog.Logger
+	stopCh   chan struct{}
+}
+
+// NewWorker creates a new worker instance
+func NewWorker(db *database.DB, runnerID string, logger zerolog.Logger) *Worker {
+	return &Worker{
+		db:       db,
+		runnerID: runnerID,
+		logger:   logger.With().Str("runner_id", runnerID).Str("component", "worker").Logger(),
+		stopCh:   make(chan struct{}),
+	}
+}
+
+// Start begins the worker main loop
+func (w *Worker) Start(ctx context.Context) error {
+	w.logger.Info().Msg("worker starting")
+
+	// Setup signal handling for graceful shutdown
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+
+	// Setup LISTEN connection
+	listenConn, err := w.db.Pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to acquire connection for LISTEN: %w", err)
+	}
+	defer listenConn.Release()
+
+	_, err = listenConn.Exec(ctx, fmt.Sprintf("LISTEN %s", notifyChannel))
+	if err != nil {
+		return fmt.Errorf("failed to LISTEN on channel: %w", err)
+	}
+	w.logger.Info().Str("channel", notifyChannel).Msg("listening for job notifications")
+
+	// Main loop
+	for {
+		select {
+		case <-ctx.Done():
+			w.logger.Info().Msg("worker stopped: context cancelled")
+			return ctx.Err()
+		case <-w.stopCh:
+			w.logger.Info().Msg("worker stopped: requested")
+			return nil
+		case sig := <-sigCh:
+			w.logger.Info().Str("signal", sig.String()).Msg("received shutdown signal")
+			return nil
+		default:
+			// Try to claim and execute a job
+			if err := w.claimAndExecute(ctx); err != nil {
+				w.logger.Error().Err(err).Msg("job execution failed")
+			}
+
+			// Wait for notification or timeout
+			waitCtx, cancel := context.WithTimeout(ctx, notifyTimeout)
+			notification, err := listenConn.Conn().WaitForNotification(waitCtx)
+			cancel()
+
+			if err == nil && notification != nil {
+				w.logger.Debug().Str("payload", notification.Payload).Msg("received notification")
+				continue
+			}
+
+			// No notification, poll
+			time.Sleep(pollInterval)
+		}
+	}
+}
+
+// Stop gracefully stops the worker
+func (w *Worker) Stop() {
+	close(w.stopCh)
+}
+
+// claimAndExecute attempts to claim and execute a job
+func (w *Worker) claimAndExecute(ctx context.Context) error {
+	// Claim a job using sqlc
+	sqlcJob, err := w.db.Queries.ClaimJob(ctx, sqlc.ClaimJobParams{
+		RunnerID: &w.runnerID,
+		Column2:  database.DurationToPgInterval(leaseDuration),
+	})
+	if err != nil {
+		if err == sql.ErrNoRows {
+			// No jobs available
+			return nil
+		}
+		return fmt.Errorf("failed to claim job: %w", err)
+	}
+
+	// Convert to internal model
+	job, err := database.ToInternalJob(sqlcJob)
+	if err != nil {
+		return fmt.Errorf("failed to convert job: %w", err)
+	}
+
+	w.logger.Info().Int64("job_id", job.ID).Str("name", job.Name).Msg("claimed job")
+
+	// Execute job with timeout
+	jobCtx, cancel := context.WithTimeout(ctx, time.Duration(job.TimeoutSeconds)*time.Second)
+	defer cancel()
+
+	// Start heartbeat
+	heartbeatCtx, heartbeatCancel := context.WithCancel(jobCtx)
+	defer heartbeatCancel()
+	go w.startHeartbeat(heartbeatCtx, job.ID, job.Attempt)
+
+	// Parse and execute workflow
+	workflow, err := ParseWorkflow(job.WorkflowYAML)
+	if err != nil {
+		w.updateJobFailure(ctx, job.ID, fmt.Sprintf("failed to parse workflow: %v", err))
+		return fmt.Errorf("failed to parse workflow: %w", err)
+	}
+
+	executor := NewExecutor(w.db, w.logger)
+	if err := executor.Execute(jobCtx, job, workflow); err != nil {
+		// Check if should retry
+		if job.Attempt < job.MaxAttempts {
+			w.logger.Warn().Int64("job_id", job.ID).Int("attempt", job.Attempt).Msg("job failed, will retry")
+			// Requeue for retry
+			if err := w.db.Queries.RequeueJob(ctx, job.ID); err != nil {
+				w.logger.Error().Err(err).Int64("job_id", job.ID).Msg("failed to requeue job")
+			}
+		} else {
+			w.updateJobFailure(ctx, job.ID, err.Error())
+		}
+		return fmt.Errorf("job execution failed: %w", err)
+	}
+
+	// Mark job as successful
+	w.updateJobSuccess(ctx, job.ID)
+	w.logger.Info().Int64("job_id", job.ID).Msg("job completed successfully")
+
+	return nil
+}
+
+// startHeartbeat sends periodic heartbeats to maintain job lease
+func (w *Worker) startHeartbeat(ctx context.Context, jobID int64, attempt int) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	w.logger.Debug().Int64("job_id", jobID).Msg("heartbeat started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			w.logger.Debug().Int64("job_id", jobID).Msg("heartbeat stopped")
+			return
+		case <-ticker.C:
+			err := w.db.Queries.Heartbeat(ctx, sqlc.HeartbeatParams{
+				ID:       jobID,
+				Column2:  database.DurationToPgInterval(leaseDuration),
+				RunnerID: &w.runnerID,
+				Attempt:  int32(attempt),
+			})
+			if err != nil {
+				w.logger.Warn().Err(err).Int64("job_id", jobID).Msg("heartbeat failed, job may have been stolen")
+				return
+			}
+			w.logger.Debug().Int64("job_id", jobID).Msg("heartbeat sent")
+		}
+	}
+}
+
+// updateJobSuccess marks job as successful
+func (w *Worker) updateJobSuccess(ctx context.Context, jobID int64) {
+	err := w.db.Queries.UpdateJobStatus(ctx, sqlc.UpdateJobStatusParams{
+		ID:        jobID,
+		Status:    "success",
+		LastError: nil,
+	})
+	if err != nil {
+		w.logger.Error().Err(err).Int64("job_id", jobID).Msg("failed to update job status to success")
+	}
+}
+
+// updateJobFailure marks job as failed
+func (w *Worker) updateJobFailure(ctx context.Context, jobID int64, errorMsg string) {
+	err := w.db.Queries.UpdateJobStatus(ctx, sqlc.UpdateJobStatusParams{
+		ID:        jobID,
+		Status:    "failure",
+		LastError: &errorMsg,
+	})
+	if err != nil {
+		w.logger.Error().Err(err).Int64("job_id", jobID).Msg("failed to update job status to failure")
+	}
+}
+
+// calculateBackoff calculates exponential backoff delay
+func calculateBackoff(attempt int) time.Duration {
+	delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
+	if delay > maxBackoffDelay {
+		delay = maxBackoffDelay
+	}
+	return delay
+}

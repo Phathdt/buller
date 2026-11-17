@@ -1,0 +1,111 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: buller
+      POSTGRES_USER: buller
+      POSTGRES_PASSWORD: buller_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./internal/database/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U buller"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - buller-network
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile.control
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
+      PORT: 8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - buller-network
+
+  runner-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    environment:
+      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
+      RUNNER_NAME: runner-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+    volumes:
+      - runner1_work:/tmp/work
+    networks:
+      - buller-network
+
+  runner-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    environment:
+      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
+      RUNNER_NAME: runner-2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+    volumes:
+      - runner2_work:/tmp/work
+    networks:
+      - buller-network
+
+  runner-3:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    environment:
+      DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
+      RUNNER_NAME: runner-3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+    volumes:
+      - runner3_work:/tmp/work
+    networks:
+      - buller-network
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "3000:80"
+    depends_on:
+      - control-plane
+    restart: unless-stopped
+    networks:
+      - buller-network
+
+volumes:
+  postgres_data:
+  runner1_work:
+  runner2_work:
+  runner3_work:
+
+networks:
+  buller-network:
+    driver: bridge
