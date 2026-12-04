@@ -89,6 +89,14 @@ func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string
 	defer e.logStreamer.Stop()
 	defer e.logStreamer.Flush(ctx)
 
+	// Register secrets with redactor for masking
+	if e.logStreamer != nil && e.logStreamer.redactor != nil && secrets != nil {
+		if err := e.logStreamer.redactor.AddSecrets(secrets); err != nil {
+			e.logger.Warn().Err(err).Msg("failed to register secrets for masking")
+			// Continue execution - masking failure should not block job
+		}
+	}
+
 	// Build a fresh EvalContext for this job. Env starts as a non-nil map so
 	// $GITHUB_ENV merges can write into it directly.
 	jobEnv := jobEnvVars
@@ -463,7 +471,17 @@ func (e *Executor) persistStepOutputs(ctx context.Context, jobID int64, stepID s
 	if db == nil {
 		return
 	}
-	for k, v := range outputs {
+
+	// Mask secrets in output values before persisting
+	maskedOutputs := outputs
+	if e.logStreamer != nil && e.logStreamer.redactor != nil && e.logStreamer.redactor.HasSecrets() {
+		maskedOutputs = make(map[string]string, len(outputs))
+		for key, value := range outputs {
+			maskedOutputs[key] = e.logStreamer.redactor.Mask(value)
+		}
+	}
+
+	for k, v := range maskedOutputs {
 		if err := db.Queries.UpsertStepOutput(ctx, sqlc.UpsertStepOutputParams{
 			JobID:  jobID,
 			StepID: stepID,

@@ -50,6 +50,8 @@ type Job struct {
 	JobName *string `json:"job_name"`
 	// Array of job names this job depends on
 	Needs []string `json:"needs"`
+	// Job secrets stored as JSONB map (plaintext, encryption deferred to future work)
+	Secrets []byte `json:"secrets"`
 }
 
 // Per-step logs for each job execution

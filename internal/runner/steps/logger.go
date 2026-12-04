@@ -9,6 +9,7 @@ import (
 
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/database/sqlc"
+	"github.com/phathdt/buller/internal/masking"
 	"github.com/rs/zerolog"
 )
 
@@ -22,10 +23,11 @@ type LogStreamer struct {
 	config   *StepConfig
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
+	redactor *masking.Redactor
 }
 
-// NewLogStreamer creates a new log streamer
-func NewLogStreamer(db *database.DB, logger zerolog.Logger, config *StepConfig) *LogStreamer {
+// NewLogStreamer creates a new log streamer with optional secret masking
+func NewLogStreamer(db *database.DB, logger zerolog.Logger, config *StepConfig, redactor *masking.Redactor) *LogStreamer {
 	if config == nil {
 		config = DefaultStepConfig()
 	}
@@ -37,6 +39,7 @@ func NewLogStreamer(db *database.DB, logger zerolog.Logger, config *StepConfig) 
 		logSeq:   make(map[string]int),
 		config:   config,
 		stopCh:   make(chan struct{}),
+		redactor: redactor,
 	}
 }
 
@@ -56,6 +59,12 @@ func (ls *LogStreamer) StreamLine(ctx context.Context, jobID int64, stepName str
 
 		// Process line if we have content
 		if line != "" {
+			// Mask secrets before logging
+			maskedLine := line
+			if ls.redactor != nil && ls.redactor.HasSecrets() {
+				maskedLine = ls.redactor.Mask(line)
+			}
+
 			ls.logMutex.Lock()
 			seq := ls.logSeq[stepName]
 			ls.logSeq[stepName]++
@@ -64,7 +73,7 @@ func (ls *LogStreamer) StreamLine(ctx context.Context, jobID int64, stepName str
 				JobID:  jobID,
 				Step:   stepName,
 				Seq:    int32(seq),
-				Line:   line,
+				Line:   maskedLine,
 				Stream: stream,
 			})
 
@@ -142,4 +151,9 @@ func (ls *LogStreamer) Stop() {
 // DB returns the underlying database handle for callers that need direct query access.
 func (ls *LogStreamer) DB() *database.DB {
 	return ls.db
+}
+
+// Redactor returns the secret redactor for masking log output
+func (ls *LogStreamer) Redactor() *masking.Redactor {
+	return ls.redactor
 }

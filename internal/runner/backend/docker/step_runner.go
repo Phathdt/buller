@@ -33,10 +33,16 @@ func NewDockerStepRunner(cli *client.Client, containerID string, logStreamer *st
 
 // RunStep executes a single step via docker exec and streams output
 func (r *DockerStepRunner) RunStep(ctx context.Context, stepCtx *steps.StepContext) (*steps.StepResult, error) {
+	// Mask command string in zerolog output before logging
+	logCommand := stepCtx.Step.Run
+	if r.logStreamer != nil && r.logStreamer.Redactor() != nil && r.logStreamer.Redactor().HasSecrets() {
+		logCommand = r.logStreamer.Redactor().MaskField(stepCtx.Step.Run)
+	}
+
 	r.logger.Info().
 		Int64("job_id", stepCtx.JobID).
 		Str("step", stepCtx.StepName).
-		Str("command", stepCtx.Step.Run).
+		Str("command", logCommand).
 		Msg("executing step via docker exec")
 
 	// Build environment variables array

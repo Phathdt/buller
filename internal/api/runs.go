@@ -109,6 +109,13 @@ func (s *Server) CreateRunHandler(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create workflow run"})
 	}
 
+	// Marshal secrets to JSON
+	secretsJSON, err := json.Marshal(req.Secrets)
+	if err != nil {
+		s.logger.Error().Err(err).Msg("Failed to marshal secrets")
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create workflow run"})
+	}
+
 	// Create one job row per spec
 	jobInfos := make([]models.RunJobInfo, 0, len(specs))
 	hasQueued := false
@@ -130,6 +137,7 @@ func (s *Server) CreateRunHandler(c fiber.Ctx) error {
 				WorkflowYaml:   req.WorkflowYAML,
 				Labels:         labels,
 				EnvVars:        envVarsJSON,
+				Secrets:        secretsJSON,
 				Priority:       int32(req.Priority),
 				MaxAttempts:    maxAttempts,
 				TimeoutSeconds: timeoutSeconds,
@@ -152,7 +160,7 @@ func (s *Server) CreateRunHandler(c fiber.Ctx) error {
 			// Insert directly with status='pending' so the notify trigger
 			// does not fire (trigger WHEN NEW.status = 'queued').
 			jobID, err := s.insertPendingJob(c, jobName, jobNameCol, req.WorkflowYAML,
-				labels, envVarsJSON, int32(req.Priority), maxAttempts, timeoutSeconds,
+				labels, envVarsJSON, secretsJSON, int32(req.Priority), maxAttempts, timeoutSeconds,
 				runID, needs)
 			if err != nil {
 				s.logger.Error().Err(err).Str("job_name", jobName).Msg("Failed to create pending job for run")
@@ -205,16 +213,17 @@ func (s *Server) insertPendingJob(
 	name, jobNameCol, workflowYAML string,
 	labels []string,
 	envVarsJSON []byte,
+	secretsJSON []byte,
 	priority, maxAttempts, timeoutSeconds int32,
 	runID int64,
 	needs []string,
 ) (int64, error) {
 	const q = `
 INSERT INTO jobs (
-  name, workflow_yaml, labels, env_vars, priority, max_attempts,
+  name, workflow_yaml, labels, env_vars, secrets, priority, max_attempts,
   timeout_seconds, workflow_run_id, job_name, needs, status
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending'
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending'
 )
 RETURNING id`
 
@@ -223,6 +232,7 @@ RETURNING id`
 		workflowYAML,
 		labels,
 		envVarsJSON,
+		secretsJSON,
 		priority,
 		maxAttempts,
 		timeoutSeconds,

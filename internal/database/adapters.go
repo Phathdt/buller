@@ -23,12 +23,23 @@ func ToInternalJob(j sqlc.Job) (*models.Job, error) {
 		envVars = make(map[string]string)
 	}
 
+	// Parse secrets from JSON
+	var secrets map[string]string
+	if len(j.Secrets) > 0 {
+		if err := json.Unmarshal(j.Secrets, &secrets); err != nil {
+			return nil, err
+		}
+	} else {
+		secrets = make(map[string]string)
+	}
+
 	job := &models.Job{
 		ID:             j.ID,
 		Name:           j.Name,
 		WorkflowYAML:   j.WorkflowYaml,
 		Labels:         j.Labels,
 		EnvVars:        envVars,
+		Secrets:        secrets,
 		Status:         models.JobStatus(j.Status),
 		Attempt:        int(j.Attempt),
 		MaxAttempts:    int(j.MaxAttempts),
@@ -90,6 +101,12 @@ func ToSqlcCreateJobParams(req models.CreateJobRequest) (sqlc.CreateJobParams, e
 		return sqlc.CreateJobParams{}, err
 	}
 
+	// Marshal secrets to JSON
+	secretsJSON, err := json.Marshal(req.Secrets)
+	if err != nil {
+		return sqlc.CreateJobParams{}, err
+	}
+
 	// Set defaults
 	maxAttempts := int32(req.MaxAttempts)
 	if maxAttempts == 0 {
@@ -113,6 +130,7 @@ func ToSqlcCreateJobParams(req models.CreateJobRequest) (sqlc.CreateJobParams, e
 		WorkflowYaml:   req.WorkflowYAML,
 		Labels:         labels,
 		EnvVars:        envVarsJSON,
+		Secrets:        secretsJSON,
 		Priority:       int32(req.Priority),
 		MaxAttempts:    maxAttempts,
 		TimeoutSeconds: timeoutSeconds,

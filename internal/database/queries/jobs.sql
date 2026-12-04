@@ -4,6 +4,7 @@ INSERT INTO jobs (
   workflow_yaml,
   labels,
   env_vars,
+  secrets,
   priority,
   max_attempts,
   timeout_seconds,
@@ -11,7 +12,7 @@ INSERT INTO jobs (
   job_name,
   needs
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
 RETURNING *;
 
