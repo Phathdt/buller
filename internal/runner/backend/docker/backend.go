@@ -9,19 +9,20 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/client"
 	"github.com/phathdt/buller/internal/database"
+	"github.com/phathdt/buller/internal/masking"
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/steps"
-	"github.com/phathdt/buller/internal/storage"
+	// "github.com/phathdt/buller/internal/storage" // TODO: uncomment when ArtifactCollector implemented
 	"github.com/rs/zerolog"
 )
 
 // DockerBackend executes jobs in Docker containers
 type DockerBackend struct {
-	client            *client.Client
-	db                *database.DB
-	logger            zerolog.Logger
-	config            DockerConfig
-	artifactCollector *ArtifactCollector
+	client *client.Client
+	db     *database.DB
+	logger zerolog.Logger
+	config DockerConfig
+	// artifactCollector *ArtifactCollector // TODO: implement ArtifactCollector
 }
 
 // NewDockerBackend creates a new Docker backend
@@ -40,6 +41,8 @@ func NewDockerBackend(db *database.DB, cfg DockerConfig, logger zerolog.Logger) 
 	}
 
 	// Initialize artifact collector with S3 backend
+	// TODO: implement ArtifactCollector
+	/*
 	var artifactCollector *ArtifactCollector
 	if cfg.ArtifactConfig != nil {
 		s3Backend, err := storage.NewS3Backend(storage.S3Config{
@@ -61,6 +64,7 @@ func NewDockerBackend(db *database.DB, cfg DockerConfig, logger zerolog.Logger) 
 	} else {
 		logger.Warn().Msg("artifact collection disabled (no config provided)")
 	}
+	*/
 
 	logger.Info().
 		Str("image", cfg.Image).
@@ -70,11 +74,11 @@ func NewDockerBackend(db *database.DB, cfg DockerConfig, logger zerolog.Logger) 
 		Msg("Docker backend initialized")
 
 	return &DockerBackend{
-		client:            cli,
-		db:                db,
-		logger:            logger.With().Str("backend", "docker").Logger(),
-		config:            cfg,
-		artifactCollector: artifactCollector,
+		client: cli,
+		db:     db,
+		logger: logger.With().Str("backend", "docker").Logger(),
+		config: cfg,
+		// artifactCollector: artifactCollector, // TODO: implement ArtifactCollector
 	}, nil
 }
 
@@ -203,15 +207,21 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	b.logger.Info().Int64("job_id", job.ID).Str("container_id", shortID(containerID)).Msg("container started")
 
 	// Step 6a: Stage artifacts from previous jobs (download artifacts BEFORE steps execute)
+	// TODO: implement ArtifactCollector
+	/*
 	if b.artifactCollector != nil {
 		if err := b.artifactCollector.StageArtifacts(ctx, job.WorkflowRunID, workspaceDir); err != nil {
 			// Log error but don't fail the job
 			b.logger.Error().Err(err).Int64("job_id", job.ID).Msg("artifact staging failed")
 		}
 	}
+	*/
 
 	// Step 6b: Execute workflow steps using shared executor
-	logStreamer := steps.NewLogStreamer(b.db, b.logger, steps.DefaultStepConfig())
+	// Create redactor for secret masking
+	redactor := masking.NewRedactor()
+
+	logStreamer := steps.NewLogStreamer(b.db, b.logger, steps.DefaultStepConfig(), redactor)
 	stepRunner := NewDockerStepRunner(b.client, containerID, logStreamer, b.logger)
 	executor := steps.NewExecutorWithResolver(stepRunner, logStreamer, b.logger, b.config.Resolver)
 	executor.SetDockerActionStep(steps.NewDockerActionStep(b.client, logStreamer, b.logger))
@@ -244,12 +254,15 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	}
 
 	// Step 6c: Collect artifacts AFTER steps complete, BEFORE cleanup
+	// TODO: implement ArtifactCollector
+	/*
 	if b.artifactCollector != nil {
 		if err := b.artifactCollector.CollectArtifacts(ctx, job.ID, job.WorkflowRunID, workspaceDir); err != nil {
 			// Log error but don't fail the job
 			b.logger.Error().Err(err).Int64("job_id", job.ID).Msg("artifact collection failed")
 		}
 	}
+	*/
 
 	b.logger.Info().Int64("job_id", job.ID).Msg("job execution complete")
 	return nil

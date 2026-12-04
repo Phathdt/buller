@@ -74,7 +74,7 @@ func (q *Queries) GetActiveRuns(ctx context.Context) ([]WorkflowRun, error) {
 }
 
 const getPendingJobs = `-- name: GetPendingJobs :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets FROM jobs
 WHERE workflow_run_id = $1
   AND status = 'pending'
 ORDER BY id
@@ -110,6 +110,7 @@ func (q *Queries) GetPendingJobs(ctx context.Context, workflowRunID *int64) ([]J
 			&i.WorkflowRunID,
 			&i.JobName,
 			&i.Needs,
+			&i.Secrets,
 		); err != nil {
 			return nil, err
 		}
@@ -142,7 +143,7 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id int64) (WorkflowRun, er
 }
 
 const listJobsByRunID = `-- name: ListJobsByRunID :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets FROM jobs
 WHERE workflow_run_id = $1
 ORDER BY id
 `
@@ -177,6 +178,7 @@ func (q *Queries) ListJobsByRunID(ctx context.Context, workflowRunID *int64) ([]
 			&i.WorkflowRunID,
 			&i.JobName,
 			&i.Needs,
+			&i.Secrets,
 		); err != nil {
 			return nil, err
 		}

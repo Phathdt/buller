@@ -14,6 +14,57 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// JobResponse is the API response for job objects (secrets stripped for security)
+type JobResponse struct {
+	ID             int64             `json:"id"`
+	Name           string            `json:"name"`
+	WorkflowYAML   string            `json:"workflow_yaml"`
+	Labels         []string          `json:"labels"`
+	EnvVars        map[string]string `json:"env_vars"`
+	// Secrets intentionally omitted
+	Status         models.JobStatus `json:"status"`
+	Attempt        int              `json:"attempt"`
+	MaxAttempts    int              `json:"max_attempts"`
+	Priority       int              `json:"priority"`
+	ScheduledAt    time.Time        `json:"scheduled_at"`
+	TimeoutSeconds int              `json:"timeout_seconds"`
+	CreatedAt      time.Time        `json:"created_at"`
+	LastError      *string          `json:"last_error,omitempty"`
+	LeaseUntil     *time.Time       `json:"lease_until,omitempty"`
+	RunnerID       *string          `json:"runner_id,omitempty"`
+	StartedAt      *time.Time       `json:"started_at,omitempty"`
+	CompletedAt    *time.Time       `json:"completed_at,omitempty"`
+	WorkflowRunID  *int64           `json:"workflow_run_id,omitempty"`
+	JobName        *string          `json:"job_name,omitempty"`
+	Needs          []string         `json:"needs,omitempty"`
+}
+
+// toJobResponse converts internal Job to API response (strips secrets)
+func toJobResponse(job *models.Job) JobResponse {
+	return JobResponse{
+		ID:             job.ID,
+		Name:           job.Name,
+		WorkflowYAML:   job.WorkflowYAML,
+		Labels:         job.Labels,
+		EnvVars:        job.EnvVars,
+		Status:         job.Status,
+		Attempt:        job.Attempt,
+		MaxAttempts:    job.MaxAttempts,
+		Priority:       job.Priority,
+		ScheduledAt:    job.ScheduledAt,
+		TimeoutSeconds: job.TimeoutSeconds,
+		CreatedAt:      job.CreatedAt,
+		LastError:      job.LastError,
+		LeaseUntil:     job.LeaseUntil,
+		RunnerID:       job.RunnerID,
+		StartedAt:      job.StartedAt,
+		CompletedAt:    job.CompletedAt,
+		WorkflowRunID:  job.WorkflowRunID,
+		JobName:        job.JobName,
+		Needs:          job.Needs,
+	}
+}
+
 // registerJobRoutes registers job-related routes with OpenAPI documentation
 func (s *Server) registerJobRoutes(api fiberv3openapi.Router) {
 	api.Post("/jobs", s.CreateJobHandler).With(
@@ -153,7 +204,8 @@ func (s *Server) GetJobHandler(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to get job"})
 	}
 
-	return c.JSON(job)
+	// Strip secrets from response
+	return c.JSON(toJobResponse(job))
 }
 
 // ListJobsHandler handles GET /api/jobs
@@ -197,14 +249,14 @@ func (s *Server) ListJobsHandler(c fiber.Ctx) error {
 	}
 
 	// Convert to internal models
-	jobs := make([]*models.Job, 0, len(sqlcJobs))
+	jobs := make([]JobResponse, 0, len(sqlcJobs))
 	for _, sqlcJob := range sqlcJobs {
 		job, err := database.ToInternalJob(sqlcJob)
 		if err != nil {
 			s.logger.Error().Err(err).Msg("Failed to convert job")
 			continue
 		}
-		jobs = append(jobs, job)
+		jobs = append(jobs, toJobResponse(job))
 	}
 
 	return c.JSON(fiber.Map{

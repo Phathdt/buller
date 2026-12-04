@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   workflow_yaml TEXT NOT NULL,
   labels TEXT[] NOT NULL DEFAULT '{}',
   env_vars JSONB NOT NULL DEFAULT '{}',
+  secrets JSONB NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'queued',
   attempt INT NOT NULL DEFAULT 0,
   max_attempts INT NOT NULL DEFAULT 3,

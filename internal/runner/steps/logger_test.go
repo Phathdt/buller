@@ -70,7 +70,7 @@ func fetchLogs(t *testing.T, db *database.DB, jobID int64, step string) []sqlc.J
 }
 
 func newTestStreamer(db *database.DB, cfg *StepConfig) *LogStreamer {
-	return NewLogStreamer(db, zerolog.Nop(), cfg)
+	return NewLogStreamer(db, zerolog.Nop(), cfg, nil)
 }
 
 // Bug #1: a single line longer than bufio.Scanner's 64KB limit must be stored intact.

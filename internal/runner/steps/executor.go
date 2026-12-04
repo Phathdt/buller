@@ -84,7 +84,16 @@ func (e *Executor) SetDockerActionStep(d *DockerActionStep) {
 // (backward compat for single-job workflows). secrets populates
 // ${{ secrets.KEY }} expressions; pass nil when no secrets are needed.
 func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, secrets map[string]string, workflow *models.Workflow, jobName string) error {
-	// Start periodic log flusher.
+	// Register secrets with redactor BEFORE starting flusher to prevent race condition
+	// where fast-failing steps could log before secrets are registered
+	if e.logStreamer != nil && e.logStreamer.redactor != nil && secrets != nil {
+		if err := e.logStreamer.redactor.AddSecrets(secrets); err != nil {
+			e.logger.Warn().Err(err).Msg("failed to register secrets for masking")
+			// Continue execution - masking failure should not block job
+		}
+	}
+
+	// Start periodic log flusher after secrets are registered
 	e.logStreamer.StartFlusher(ctx)
 	defer e.logStreamer.Stop()
 	defer e.logStreamer.Flush(ctx)
@@ -463,7 +472,17 @@ func (e *Executor) persistStepOutputs(ctx context.Context, jobID int64, stepID s
 	if db == nil {
 		return
 	}
-	for k, v := range outputs {
+
+	// Mask secrets in output values before persisting
+	maskedOutputs := outputs
+	if e.logStreamer != nil && e.logStreamer.redactor != nil && e.logStreamer.redactor.HasSecrets() {
+		maskedOutputs = make(map[string]string, len(outputs))
+		for key, value := range outputs {
+			maskedOutputs[key] = e.logStreamer.redactor.Mask(value)
+		}
+	}
+
+	for k, v := range maskedOutputs {
 		if err := db.Queries.UpsertStepOutput(ctx, sqlc.UpsertStepOutputParams{
 			JobID:  jobID,
 			StepID: stepID,
