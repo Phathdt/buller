@@ -11,7 +11,9 @@ import (
 )
 
 const (
-	// MinSecretLength is the minimum length for maskable secrets
+	// MinSecretLength is the minimum length for maskable secrets.
+	// 8 characters balances security (sufficient entropy) vs false positives
+	// (avoids masking common words). Matches GitHub Actions behavior.
 	MinSecretLength = 8
 
 	// MaskToken is the replacement string for masked secrets
@@ -51,7 +53,7 @@ func (m matchList) Swap(i, j int)      { m[i], m[j] = m[j], m[i] }
 // Returns error if secret is too short (< MinSecretLength).
 func (r *Redactor) AddSecret(secret string) error {
 	if len(secret) < MinSecretLength {
-		return fmt.Errorf("secret too short: must be at least %d characters", MinSecretLength)
+		return fmt.Errorf("secret too short: got %d characters, need at least %d", len(secret), MinSecretLength)
 	}
 
 	if secret == "" {
@@ -80,6 +82,10 @@ func (r *Redactor) addEncodedVariants(secret string) {
 	}
 
 	// 2. Base64 with 1-byte shift (handles alignment in concatenated strings)
+	// Base64 operates on 3-byte blocks. When secrets are concatenated with other
+	// data, they may appear at different alignments (0, 1, or 2 byte offsets).
+	// Shifts 0, 1, 2 cover all possible base64 alignment cases.
+	// Shift 3+ would wrap back to shift 0 due to 3-byte block alignment.
 	if len(secret) > 1 {
 		encoded := base64.StdEncoding.EncodeToString([]byte(secret[1:]))
 		if len(encoded) >= MinSecretLength {
@@ -123,13 +129,6 @@ func (r *Redactor) AddSecrets(secrets map[string]string) error {
 		}
 	}
 	return nil
-}
-
-// SecretCount returns the total number of registered secret variants
-func (r *Redactor) SecretCount() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.secrets)
 }
 
 // Mask replaces all registered secret values in input with MaskToken.
@@ -256,9 +255,22 @@ func (r *Redactor) MaskField(value string) string {
 	return r.Mask(value)
 }
 
-// HasSecrets returns true if any secrets are registered
+// HasSecrets returns true if any secrets are registered (nil-safe)
 func (r *Redactor) HasSecrets() bool {
+	if r == nil {
+		return false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.secrets) > 0
+}
+
+// SecretCount returns the total number of registered secret variants (nil-safe)
+func (r *Redactor) SecretCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.secrets)
 }

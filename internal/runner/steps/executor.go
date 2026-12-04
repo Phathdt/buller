@@ -84,18 +84,19 @@ func (e *Executor) SetDockerActionStep(d *DockerActionStep) {
 // (backward compat for single-job workflows). secrets populates
 // ${{ secrets.KEY }} expressions; pass nil when no secrets are needed.
 func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, secrets map[string]string, workflow *models.Workflow, jobName string) error {
-	// Start periodic log flusher.
-	e.logStreamer.StartFlusher(ctx)
-	defer e.logStreamer.Stop()
-	defer e.logStreamer.Flush(ctx)
-
-	// Register secrets with redactor for masking
+	// Register secrets with redactor BEFORE starting flusher to prevent race condition
+	// where fast-failing steps could log before secrets are registered
 	if e.logStreamer != nil && e.logStreamer.redactor != nil && secrets != nil {
 		if err := e.logStreamer.redactor.AddSecrets(secrets); err != nil {
 			e.logger.Warn().Err(err).Msg("failed to register secrets for masking")
 			// Continue execution - masking failure should not block job
 		}
 	}
+
+	// Start periodic log flusher after secrets are registered
+	e.logStreamer.StartFlusher(ctx)
+	defer e.logStreamer.Stop()
+	defer e.logStreamer.Flush(ctx)
 
 	// Build a fresh EvalContext for this job. Env starts as a non-nil map so
 	// $GITHUB_ENV merges can write into it directly.
