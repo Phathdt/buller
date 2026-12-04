@@ -20,6 +20,11 @@ import (
 // see the same file — no extra mount is required.
 const githubOutputFilename = ".github-output"
 
+// githubEnvFilename is the filename inside the workspace used for $GITHUB_ENV.
+// Steps append KEY=VALUE lines to this file; after each run step the executor
+// reads it and merges the values into jobEnvVars for all subsequent steps.
+const githubEnvFilename = ".github-env"
+
 // Executor handles sequential execution of workflow steps.
 type Executor struct {
 	runner      StepRunner
@@ -83,10 +88,15 @@ func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string
 	defer e.logStreamer.Stop()
 	defer e.logStreamer.Flush(ctx)
 
-	// Build a fresh EvalContext for this job.
+	// Build a fresh EvalContext for this job. Env starts as a non-nil map so
+	// $GITHUB_ENV merges can write into it directly.
+	jobEnv := jobEnvVars
+	if jobEnv == nil {
+		jobEnv = make(map[string]string)
+	}
 	evalCtx := &expr.EvalContext{
 		Steps:     make(map[string]expr.StepResult),
-		Env:       copyStringMap(jobEnvVars),
+		Env:       copyStringMap(jobEnv),
 		JobStatus: "success",
 		Github: map[string]interface{}{
 			"workspace": workDir,
@@ -119,7 +129,7 @@ func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string
 	}
 
 	e.logger.Info().Int64("job_id", jobID).Str("job", selectedName).Int("steps", len(selectedJob.Steps)).Msg("executing job")
-	if err := e.executeChildSteps(ctx, jobID, workDir, jobEnvVars, selectedJob.Steps, evalCtx, 0); err != nil {
+	if err := e.executeChildSteps(ctx, jobID, workDir, jobEnv, selectedJob.Steps, evalCtx, 0); err != nil {
 		return err
 	}
 
@@ -142,6 +152,12 @@ func (e *Executor) executeChildSteps(
 	evalCtx *expr.EvalContext,
 	depth int,
 ) error {
+	// $GITHUB_ENV writes merge into jobEnvVars in place; the map must be
+	// non-nil for those merges to succeed. Composite actions call this
+	// recursively, so normalise here rather than at every call site.
+	if jobEnvVars == nil {
+		jobEnvVars = make(map[string]string)
+	}
 	for i, step := range steps {
 		stepName := step.Name
 		if stepName == "" {
@@ -189,6 +205,7 @@ func (e *Executor) executeChildSteps(
 		// child resets recursively).
 		if step.Type() == models.StepTypeRun {
 			e.resetGitHubOutputFile(workDir)
+			e.resetGitHubEnvFile(workDir)
 		}
 
 		stepCtx := &StepContext{
@@ -206,6 +223,15 @@ func (e *Executor) executeChildSteps(
 
 		// Collect any outputs the run script wrote to $GITHUB_OUTPUT.
 		e.collectGitHubOutput(stepCtx)
+
+		// Collect env vars written to $GITHUB_ENV and merge into jobEnvVars so
+		// subsequent steps in this loop see them. Because jobEnvVars is a map,
+		// writes are visible to the next iteration without extra plumbing.
+		// Run steps only — the file is reset before each run step, so reading
+		// it after a non-run step would just re-merge stale values.
+		if step.Type() == models.StepTypeRun {
+			e.collectGitHubEnv(workDir, jobEnvVars, evalCtx)
+		}
 
 		// Determine raw outcome.
 		outcome := "success"
@@ -252,9 +278,11 @@ func (e *Executor) executeChildSteps(
 // never overridden.
 func (e *Executor) injectGitHubEnvVars(envVars map[string]string, workDir string, jobEnvVars map[string]string) {
 	outputPath := filepath.Join(workDir, githubOutputFilename)
+	envPath := filepath.Join(workDir, githubEnvFilename)
 	defaults := map[string]string{
 		"GITHUB_WORKSPACE": workDir,
 		"GITHUB_OUTPUT":    outputPath,
+		"GITHUB_ENV":       envPath,
 	}
 	// Add optional vars from job env if present (nil-safe).
 	if jobEnvVars != nil {
@@ -352,6 +380,79 @@ func (e *Executor) resetGitHubOutputFile(workDir string) {
 	if err := os.WriteFile(path, nil, 0666); err != nil {
 		e.logger.Warn().Err(err).Str("path", path).Msg("failed to reset $GITHUB_OUTPUT file")
 	}
+}
+
+// resetGitHubEnvFile truncates the $GITHUB_ENV file on the host before each
+// run step so env vars from one step do not bleed into the next step's file
+// (the merged jobEnvVars map already carries them forward). Missing file is
+// fine. Truncation errors are logged, not fatal.
+func (e *Executor) resetGitHubEnvFile(workDir string) {
+	path := filepath.Join(workDir, githubEnvFilename)
+	if err := os.WriteFile(path, nil, 0666); err != nil {
+		e.logger.Warn().Err(err).Str("path", path).Msg("failed to reset $GITHUB_ENV file")
+	}
+}
+
+// collectGitHubEnv reads values written to $GITHUB_ENV by the last run step
+// and merges them into jobEnvVars (affects subsequent steps in the same loop)
+// and evalCtx.Env (affects ${{ env.KEY }} expressions in subsequent steps).
+// Heredoc lines (KEY<<EOF) are silently skipped — single-line format only.
+func (e *Executor) collectGitHubEnv(workDir string, jobEnvVars map[string]string, evalCtx *expr.EvalContext) {
+	path := filepath.Join(workDir, githubEnvFilename)
+	vars, err := parseGitHubEnvFile(path)
+	if err != nil {
+		e.logger.Warn().Err(err).Str("path", path).Msg("failed to read $GITHUB_ENV file")
+		return
+	}
+	for k, v := range vars {
+		jobEnvVars[k] = v
+		if evalCtx != nil {
+			if evalCtx.Env == nil {
+				evalCtx.Env = make(map[string]string)
+			}
+			evalCtx.Env[k] = v
+		}
+	}
+}
+
+// parseGitHubEnvFile reads a $GITHUB_ENV file and parses KEY=VALUE lines.
+// Blank lines, lines starting with '#', lines without '=', and heredoc lines
+// (KEY<<) are skipped. Returns nil when the file does not exist.
+func parseGitHubEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	vars := map[string]string{}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Skip heredoc lines (KEY<<DELIMITER) — not supported.
+		if strings.Contains(line, "<<") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		vars[key] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return vars, nil
 }
 
 // persistStepOutputs writes step outputs to the database via the log streamer's DB handle.

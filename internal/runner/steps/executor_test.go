@@ -228,3 +228,176 @@ func (s *stubRunnerCapture) RunStep(ctx context.Context, stepCtx *StepContext) (
 func (s *stubRunnerCapture) Cleanup(ctx context.Context, stepCtx *StepContext) error {
 	return nil
 }
+
+func TestCollectGitHubEnv_PersistsToNextStep(t *testing.T) {
+	workDir := t.TempDir()
+
+	// Capture the env of each step as the runner sees it.
+	var envs []map[string]string
+	captureRunner := &stubRunnerCapture{
+		onRun: func(ctx context.Context, stepCtx *StepContext) (*StepResult, error) {
+			envs = append(envs, stepCtx.EnvVars)
+			// Simulate the first step writing to $GITHUB_ENV.
+			if stepCtx.StepName == "set-env" {
+				path := stepCtx.EnvVars["GITHUB_ENV"]
+				if path == "" {
+					t.Fatal("GITHUB_ENV env var not injected")
+				}
+				content := "MY_VAR=hello\n# comment\n\nMULTI_WORD=some value\nINVALID_LINE_NO_EQUALS\n"
+				if err := os.WriteFile(path, []byte(content), 0666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return &StepResult{ExitCode: 0}, nil
+		},
+	}
+	exec := newTestExecutor(captureRunner, nil)
+
+	wf := makeWorkflow([]models.Step{
+		{Name: "set-env", Run: "echo writing env"},
+		{Name: "use-env", Run: "echo using env"},
+	})
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(envs) != 2 {
+		t.Fatalf("expected 2 steps to run, got %d", len(envs))
+	}
+
+	// The GITHUB_ENV path injected into the first step must point at the env file
+	// inside the workDir.
+	wantPath := filepath.Join(workDir, ".github-env")
+	if envs[0]["GITHUB_ENV"] != wantPath {
+		t.Errorf("GITHUB_ENV: got %q, want %q", envs[0]["GITHUB_ENV"], wantPath)
+	}
+
+	// Second step must see the values written by the first.
+	if envs[1]["MY_VAR"] != "hello" {
+		t.Errorf("MY_VAR in next step env: got %q, want %q", envs[1]["MY_VAR"], "hello")
+	}
+	if envs[1]["MULTI_WORD"] != "some value" {
+		t.Errorf("MULTI_WORD in next step env: got %q, want %q", envs[1]["MULTI_WORD"], "some value")
+	}
+}
+
+func TestCollectGitHubEnv_ExprContextUpdated(t *testing.T) {
+	workDir := t.TempDir()
+
+	var secondStepCtx *StepContext
+	captureRunner := &stubRunnerCapture{
+		onRun: func(ctx context.Context, stepCtx *StepContext) (*StepResult, error) {
+			if stepCtx.StepName == "set-env" {
+				path := stepCtx.EnvVars["GITHUB_ENV"]
+				if err := os.WriteFile(path, []byte("MY_VAR=world\n"), 0666); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				secondStepCtx = stepCtx
+			}
+			return &StepResult{ExitCode: 0}, nil
+		},
+	}
+	exec := newTestExecutor(captureRunner, nil)
+
+	// The second step's if: expression reads env.MY_VAR, which is only true
+	// after the first step's $GITHUB_ENV write has been collected.
+	wf := makeWorkflow([]models.Step{
+		{Name: "set-env", Run: "echo writing env"},
+		{Name: "use-env", Run: "echo using env", If: "env.MY_VAR == 'world'"},
+	})
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if secondStepCtx == nil {
+		t.Fatal("second step should have run (if condition evaluated true after $GITHUB_ENV merge)")
+	}
+}
+
+func TestCollectGitHubEnv_FileResetBeforeRunStep(t *testing.T) {
+	workDir := t.TempDir()
+
+	var runCount int
+	captureRunner := &stubRunnerCapture{
+		onRun: func(ctx context.Context, stepCtx *StepContext) (*StepResult, error) {
+			runCount++
+			path := stepCtx.EnvVars["GITHUB_ENV"]
+			// Step 1 writes MY_VAR; step 2 writes nothing but must still see MY_VAR
+			// from jobEnvVars (not from a stale file re-read).
+			if stepCtx.StepName == "first" {
+				if err := os.WriteFile(path, []byte("MY_VAR=persisted\n"), 0666); err != nil {
+					t.Fatal(err)
+				}
+			} else if stepCtx.StepName == "third" {
+				// After the reset before this step, the file on disk should be empty.
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("read env file: %v", err)
+				}
+				if len(data) != 0 {
+					t.Errorf("env file should be truncated before a run step, got %q", string(data))
+				}
+			}
+			return &StepResult{ExitCode: 0}, nil
+		},
+	}
+	exec := newTestExecutor(captureRunner, nil)
+
+	wf := makeWorkflow([]models.Step{
+		{Name: "first", Run: "echo 1"},
+		{Name: "second", Run: "echo 2"},
+		{Name: "third", Run: "echo 3"},
+	})
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if runCount != 3 {
+		t.Fatalf("expected 3 run steps, got %d", runCount)
+	}
+}
+
+func TestParseGitHubEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".github-env")
+
+	content := `# comment
+KEY1=value1
+
+KEY2=value with spaces
+no equals line
+HEREDOC<<EOF
+key3=
+=bad
+`
+	if err := os.WriteFile(path, []byte(content), 0666); err != nil {
+		t.Fatal(err)
+	}
+
+	vars, err := parseGitHubEnvFile(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	expected := map[string]string{
+		"KEY1": "value1",
+		"KEY2": "value with spaces",
+		"key3": "",
+	}
+	if len(vars) != len(expected) {
+		t.Errorf("var count: got %d, want %d (got %v)", len(vars), len(expected), vars)
+	}
+	for k, want := range expected {
+		if got := vars[k]; got != want {
+			t.Errorf("vars[%q]: got %q, want %q", k, got, want)
+		}
+	}
+}
+
+func TestParseGitHubEnvFile_Missing(t *testing.T) {
+	vars, err := parseGitHubEnvFile("/nonexistent/.github-env")
+	if err != nil {
+		t.Fatalf("unexpected error for missing file: %v", err)
+	}
+	if vars != nil {
+		t.Errorf("expected nil vars for missing file, got %v", vars)
+	}
+}
