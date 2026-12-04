@@ -16,16 +16,28 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs (status, cr
 
 COMMENT ON TABLE workflow_runs IS 'Workflow run instances with multi-job DAG execution tracking';
 
--- Extend jobs table for multi-job DAG support
-ALTER TABLE jobs ADD COLUMN workflow_run_id BIGINT REFERENCES workflow_runs(id) ON DELETE CASCADE;
-ALTER TABLE jobs ADD COLUMN job_name TEXT;
-ALTER TABLE jobs ADD COLUMN needs TEXT[] NOT NULL DEFAULT '{}';
+-- +goose StatementBegin
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS workflow_run_id BIGINT REFERENCES workflow_runs(id) ON DELETE CASCADE;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS job_name TEXT;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS needs TEXT[] NOT NULL DEFAULT '{}';
+-- +goose StatementEnd
 
 CREATE INDEX IF NOT EXISTS idx_jobs_workflow_run ON jobs (workflow_run_id);
 
 -- Extend jobs status constraint to include 'pending' and 'skipped'
-ALTER TABLE jobs DROP CONSTRAINT valid_status;
+-- +goose StatementBegin
+ALTER TABLE jobs DROP CONSTRAINT IF EXISTS valid_status;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
 ALTER TABLE jobs ADD CONSTRAINT valid_status CHECK (status IN ('pending', 'queued', 'running', 'success', 'failure', 'skipped'));
+-- +goose StatementEnd
 
 COMMENT ON COLUMN jobs.workflow_run_id IS 'Links job to parent workflow run for DAG execution';
 COMMENT ON COLUMN jobs.job_name IS 'Job name from workflow YAML (key in jobs map)';

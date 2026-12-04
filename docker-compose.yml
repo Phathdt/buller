@@ -18,6 +18,18 @@ services:
     networks:
       - buller-network
 
+  floci:
+    image: floci/floci:latest
+    hostname: floci
+    ports:
+      - "4566:4566"
+    environment:
+      FLOCI_HOSTNAME: floci
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - buller-network
+
   control-plane:
     build:
       context: .
@@ -27,9 +39,16 @@ services:
     environment:
       DATABASE_URL: postgres://buller:buller_password@postgres:5432/buller?sslmode=disable
       PORT: 8080
+      BULLER_ARTIFACT_S3_ENDPOINT: http://floci:4566
+      BULLER_ARTIFACT_BUCKET: buller-artifacts
+      BULLER_ARTIFACT_S3_REGION: us-east-1
+      BULLER_ARTIFACT_ACCESS_KEY_ID: test
+      BULLER_ARTIFACT_SECRET_ACCESS_KEY: test
     depends_on:
       postgres:
         condition: service_healthy
+      floci:
+        condition: service_started
     restart: unless-stopped
     networks:
       - buller-network
@@ -54,6 +73,13 @@ services:
       BULLER_DOCKER_MEMORY_GB: 2
       # Max processes per job
       BULLER_DOCKER_PIDS_LIMIT: 1024
+
+      # Artifact storage configuration
+      BULLER_ARTIFACT_S3_ENDPOINT: http://floci:4566
+      BULLER_ARTIFACT_BUCKET: buller-artifacts
+      BULLER_ARTIFACT_S3_REGION: us-east-1
+      BULLER_ARTIFACT_ACCESS_KEY_ID: test
+      BULLER_ARTIFACT_SECRET_ACCESS_KEY: test
     volumes:
       # Docker socket for container management
       # SECURITY WARNING: Grants root-equivalent host access
@@ -71,6 +97,8 @@ services:
       postgres:
         condition: service_healthy
       control-plane:
+        condition: service_started
+      floci:
         condition: service_started
     restart: unless-stopped
     deploy:

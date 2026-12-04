@@ -31,6 +31,14 @@ type Config struct {
 
 	// JS action runtime
 	NodePath string // Override node binary path (PROWFISH_NODE_PATH)
+
+	// S3-compatible artifact storage
+	ArtifactBucket              string // default: buller-artifacts
+	ArtifactS3Endpoint          string // default: empty (AWS S3), set http://minio:9000 for local
+	ArtifactS3Region            string // default: us-east-1
+	ArtifactAccessKeyID         string // AWS_ACCESS_KEY_ID or minio creds
+	ArtifactSecretAccessKey     string // AWS_SECRET_ACCESS_KEY
+	ArtifactRetentionDays       int    // default: 90
 }
 
 // Load reads configuration from environment variables
@@ -51,6 +59,13 @@ func Load() *Config {
 		ActionRegistryToken: getEnv("BULLER_ACTION_REGISTRY_TOKEN", ""),
 		ExtDir:              getEnv("BULLER_EXT_DIR", "./ext"),
 		NodePath:            getEnv("PROWFISH_NODE_PATH", ""),
+
+		ArtifactBucket:              getEnv("BULLER_ARTIFACT_BUCKET", "buller-artifacts"),
+		ArtifactS3Endpoint:          getEnv("BULLER_ARTIFACT_S3_ENDPOINT", ""),
+		ArtifactS3Region:            getEnv("BULLER_ARTIFACT_S3_REGION", "us-east-1"),
+		ArtifactAccessKeyID:         getEnv("BULLER_ARTIFACT_ACCESS_KEY_ID", getEnv("AWS_ACCESS_KEY_ID", "")),
+		ArtifactSecretAccessKey:     getEnv("BULLER_ARTIFACT_SECRET_ACCESS_KEY", getEnv("AWS_SECRET_ACCESS_KEY", "")),
+		ArtifactRetentionDays:       int(getEnvInt("BULLER_ARTIFACT_RETENTION_DAYS", 90)),
 	}
 }
 

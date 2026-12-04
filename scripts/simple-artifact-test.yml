@@ -1,0 +1,28 @@
+name: simple-artifact-test
+
+jobs:
+  upload:
+    container: alpine:latest
+    steps:
+      - name: Create test file
+        run: |
+          mkdir -p /workspace/.buller-artifacts/test-artifact
+          echo "Hello from artifact system!" > /workspace/.buller-artifacts/test-artifact/message.txt
+          echo "Timestamp: $(date)" >> /workspace/.buller-artifacts/test-artifact/message.txt
+          ls -la /workspace/.buller-artifacts/test-artifact/
+
+  download:
+    needs: [upload]
+    container: alpine:latest
+    steps:
+      - name: Check downloaded artifact
+        run: |
+          echo "Checking for pre-staged artifacts..."
+          ls -la /workspace/.buller-downloads/ || echo "No .buller-downloads dir"
+          if [ -f /workspace/.buller-downloads/test-artifact/message.txt ]; then
+            echo "SUCCESS: Artifact downloaded!"
+            cat /workspace/.buller-downloads/test-artifact/message.txt
+          else
+            echo "FAIL: Artifact not found"
+            exit 1
+          fi

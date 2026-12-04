@@ -14,6 +14,7 @@ import (
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/database/sqlc"
 	"github.com/phathdt/buller/internal/runner/backend"
+	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
 )
 
@@ -29,11 +30,12 @@ const (
 
 // Worker represents a job runner worker
 type Worker struct {
-	db       *database.DB
-	runnerID string
-	backend  backend.Backend
-	logger   zerolog.Logger
-	stopCh   chan struct{}
+	db              *database.DB
+	runnerID        string
+	backend         backend.Backend
+	artifactStorage storage.ArtifactBackend
+	logger          zerolog.Logger
+	stopCh          chan struct{}
 }
 
 // NewWorker creates a new worker instance with the configured execution backend
@@ -55,17 +57,41 @@ func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zero
 		cfg.ExtDir,
 	)
 
+	// Add artifact configuration to DockerConfig
+	dockerCfg = backend.WithArtifactConfig(
+		dockerCfg,
+		cfg.ArtifactBucket,
+		cfg.ArtifactS3Region,
+		cfg.ArtifactS3Endpoint,
+		cfg.ArtifactAccessKeyID,
+		cfg.ArtifactSecretAccessKey,
+		cfg.ArtifactRetentionDays,
+	)
+
 	jobBackend, err := backend.NewBackend(cfg.Backend, db, dockerCfg, logger)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backend: %w", err)
 	}
 
+	// Initialize S3 backend for artifact cleanup
+	s3Backend, err := storage.NewS3Backend(storage.S3Config{
+		Bucket:    cfg.ArtifactBucket,
+		Region:    cfg.ArtifactS3Region,
+		Endpoint:  cfg.ArtifactS3Endpoint,
+		AccessKey: cfg.ArtifactAccessKeyID,
+		SecretKey: cfg.ArtifactSecretAccessKey,
+	}, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create S3 backend: %w", err)
+	}
+
 	return &Worker{
-		db:       db,
-		runnerID: runnerID,
-		backend:  jobBackend,
-		logger:   logger.With().Str("runner_id", runnerID).Str("component", "worker").Logger(),
-		stopCh:   make(chan struct{}),
+		db:              db,
+		runnerID:        runnerID,
+		backend:         jobBackend,
+		artifactStorage: s3Backend,
+		logger:          logger.With().Str("runner_id", runnerID).Str("component", "worker").Logger(),
+		stopCh:          make(chan struct{}),
 	}, nil
 }
 
@@ -102,6 +128,9 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	// Start lease reaper goroutine
 	go w.startLeaseReaper(heartbeatCtx)
+
+	// Start artifact cleanup goroutine
+	go w.startArtifactCleanup(heartbeatCtx)
 
 	// Setup signal handling for graceful shutdown
 	sigCh := make(chan os.Signal, 1)
@@ -341,3 +370,62 @@ func calculateBackoff(attempt int) time.Duration {
 	}
 	return delay
 }
+
+// startArtifactCleanup periodically deletes expired artifacts from S3 and database
+func (w *Worker) startArtifactCleanup(ctx context.Context) {
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+
+	w.logger.Info().Msg("artifact cleanup goroutine started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			w.logger.Info().Msg("artifact cleanup goroutine stopping")
+			return
+		case <-ticker.C:
+			w.cleanupExpiredArtifacts(ctx)
+		}
+	}
+}
+
+// cleanupExpiredArtifacts deletes artifacts past their retention period
+func (w *Worker) cleanupExpiredArtifacts(ctx context.Context) {
+	expired, err := w.db.Queries.DeleteExpiredArtifacts(ctx)
+	if err != nil {
+		w.logger.Error().Err(err).Msg("failed to query expired artifacts")
+		return
+	}
+
+	if len(expired) == 0 {
+		w.logger.Debug().Msg("no expired artifacts to clean up")
+		return
+	}
+
+	w.logger.Info().Int("count", len(expired)).Msg("cleaning up expired artifacts")
+
+	successCount := 0
+	for _, artifact := range expired {
+		if err := w.artifactStorage.Delete(ctx, artifact.S3Key); err != nil {
+			w.logger.Error().
+				Err(err).
+				Int64("id", artifact.ID).
+				Str("s3_key", artifact.S3Key).
+				Msg("failed to delete artifact from S3")
+			// DB row already deleted by query; S3 object becomes orphaned
+			// Future: manual cleanup script or orphan detection
+		} else {
+			successCount++
+			w.logger.Info().
+				Int64("id", artifact.ID).
+				Str("s3_key", artifact.S3Key).
+				Msg("artifact deleted")
+		}
+	}
+
+	w.logger.Info().
+		Int("success", successCount).
+		Int("failed", len(expired)-successCount).
+		Msg("artifact cleanup complete")
+}
+

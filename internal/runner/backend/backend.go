@@ -58,7 +58,22 @@ func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int6
 		RunnerID:    runnerID,
 		Resolver:    resolver,
 		ExtDir:      extDir,
+		// ArtifactConfig is set separately via WithArtifactConfig helper
+		ArtifactConfig: nil,
 	}
+}
+
+// WithArtifactConfig adds artifact storage configuration to a DockerConfig
+func WithArtifactConfig(cfg docker.DockerConfig, bucket, region, endpoint, accessKey, secretKey string, retentionDays int) docker.DockerConfig {
+	cfg.ArtifactConfig = &docker.ArtifactConfig{
+		Bucket:          bucket,
+		S3Region:        region,
+		S3Endpoint:      endpoint,
+		AccessKeyID:     accessKey,
+		SecretAccessKey: secretKey,
+		RetentionDays:   retentionDays,
+	}
+	return cfg
 }
 
 // NewResolver constructs an action.Resolver from the given config and logger.

@@ -73,3 +73,19 @@ type RunLogEntry struct {
 type GetRunLogsResponse struct {
 	Logs []RunLogEntry `json:"logs"`
 }
+
+// ArtifactResponse represents a single artifact
+type ArtifactResponse struct {
+	ID            int64      `json:"id"`
+	JobID         int64      `json:"job_id"`
+	WorkflowRunID *int64     `json:"workflow_run_id,omitempty"`
+	Name          string     `json:"name"`
+	SizeBytes     int64      `json:"size_bytes"`
+	CreatedAt     string     `json:"created_at"`
+	ExpiresAt     *string    `json:"expires_at,omitempty"`
+}
+
+// ListArtifactsResponse represents the response for listing artifacts
+type ListArtifactsResponse struct {
+	Artifacts []ArtifactResponse `json:"artifacts"`
+}
