@@ -1,8 +1,11 @@
 package steps
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/phathdt/buller/internal/action"
@@ -11,6 +14,11 @@ import (
 	"github.com/phathdt/buller/internal/models"
 	"github.com/rs/zerolog"
 )
+
+// githubOutputFilename is the filename inside the workspace used for $GITHUB_OUTPUT.
+// The workspace is bind-mounted into the container, so the host and container
+// see the same file — no extra mount is required.
+const githubOutputFilename = ".github-output"
 
 // Executor handles sequential execution of workflow steps.
 type Executor struct {
@@ -166,8 +174,21 @@ func (e *Executor) executeChildSteps(
 
 		// Merge env: job env then step env (step wins).
 		envVars := copyStringMap(jobEnvVars)
+		if envVars == nil {
+			envVars = make(map[string]string)
+		}
 		for k, v := range step.Env {
 			envVars[k] = v
+		}
+
+		// Inject GitHub context env vars (lowest priority — only set if absent).
+		e.injectGitHubEnvVars(envVars, workDir, jobEnvVars)
+
+		// Reset $GITHUB_OUTPUT before each step so outputs from previous steps
+		// do not bleed through (run steps only; composite steps manage their own
+		// child resets recursively).
+		if step.Type() == models.StepTypeRun {
+			e.resetGitHubOutputFile(workDir)
 		}
 
 		stepCtx := &StepContext{
@@ -182,6 +203,9 @@ func (e *Executor) executeChildSteps(
 		}
 
 		result, err := e.dispatchStep(ctx, stepCtx)
+
+		// Collect any outputs the run script wrote to $GITHUB_OUTPUT.
+		e.collectGitHubOutput(stepCtx)
 
 		// Determine raw outcome.
 		outcome := "success"
@@ -220,6 +244,114 @@ func (e *Executor) executeChildSteps(
 		e.logger.Info().Int64("job_id", jobID).Str("step", stepName).Str("conclusion", conclusion).Msg("step completed")
 	}
 	return nil
+}
+
+// injectGitHubEnvVars sets GitHub-style context env vars (GITHUB_WORKSPACE,
+// GITHUB_OUTPUT, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF) at lowest
+// priority: a value already present in the step env (job env / step env) is
+// never overridden.
+func (e *Executor) injectGitHubEnvVars(envVars map[string]string, workDir string, jobEnvVars map[string]string) {
+	outputPath := filepath.Join(workDir, githubOutputFilename)
+	defaults := map[string]string{
+		"GITHUB_WORKSPACE": workDir,
+		"GITHUB_OUTPUT":    outputPath,
+	}
+	// Add optional vars from job env if present (nil-safe).
+	if jobEnvVars != nil {
+		if repo := jobEnvVars["GITHUB_REPOSITORY"]; repo != "" {
+			defaults["GITHUB_REPOSITORY"] = repo
+		}
+		if sha := jobEnvVars["GITHUB_SHA"]; sha != "" {
+			defaults["GITHUB_SHA"] = sha
+		}
+		if ref := jobEnvVars["GITHUB_REF"]; ref != "" {
+			defaults["GITHUB_REF"] = ref
+		}
+	}
+	for k, v := range defaults {
+		if _, exists := envVars[k]; !exists {
+			envVars[k] = v
+		}
+	}
+}
+
+// githubOutputHostPath returns the host-side path of the $GITHUB_OUTPUT file
+// for a given container workDir. workDir is the path visible inside the
+// container (e.g. /workspace), which is bind-mounted from the host job dir.
+// The file lives directly inside the workspace so it is shared through the
+// existing bind mount.
+func githubOutputHostPath(workDir string) string {
+	return filepath.Join(workDir, githubOutputFilename)
+}
+
+// parseGitHubOutputFile reads a $GITHUB_OUTPUT file and parses `key=value`
+// lines (single-line format only). Blank lines and lines starting with `#`
+// are ignored. Lines without `=` are ignored. Returns nil when the file does
+// not exist.
+func parseGitHubOutputFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	outputs := map[string]string{}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		outputs[key] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return outputs, nil
+}
+
+// collectGitHubOutput merges values written by the step into $GITHUB_OUTPUT
+// into stepCtx.Outputs (file values win over programmatic outputs).
+func (e *Executor) collectGitHubOutput(stepCtx *StepContext) {
+	if stepCtx.Step.Type() != models.StepTypeRun {
+		return
+	}
+	outputs, err := parseGitHubOutputFile(githubOutputHostPath(stepCtx.WorkDir))
+	if err != nil {
+		e.logger.Warn().Err(err).Str("step", stepCtx.StepName).Msg("failed to read $GITHUB_OUTPUT file")
+		return
+	}
+	if len(outputs) == 0 {
+		return
+	}
+	if stepCtx.Outputs == nil {
+		stepCtx.Outputs = make(map[string]string, len(outputs))
+	}
+	for k, v := range outputs {
+		stepCtx.Outputs[k] = v
+	}
+}
+
+// resetGitHubOutputFile truncates the $GITHUB_OUTPUT file on the host so
+// outputs from one step do not leak into the next. Missing file is fine (it
+// will be created by the step itself). Truncation errors are logged, not
+// fatal — a leftover file only merges stale values, it does not stop the job.
+func (e *Executor) resetGitHubOutputFile(workDir string) {
+	path := githubOutputHostPath(workDir)
+	if err := os.WriteFile(path, nil, 0666); err != nil {
+		e.logger.Warn().Err(err).Str("path", path).Msg("failed to reset $GITHUB_OUTPUT file")
+	}
 }
 
 // persistStepOutputs writes step outputs to the database via the log streamer's DB handle.

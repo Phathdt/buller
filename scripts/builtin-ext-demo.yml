@@ -1,0 +1,25 @@
+name: builtin-ext-demo
+jobs:
+  build:
+    container: golang:1.23-alpine
+    steps:
+      - name: Install git
+        run: apk add --no-cache git
+
+      - name: Checkout code
+        uses: ./ext/checkout
+        with:
+          repository: https://github.com/Phathdt/buller.git
+          ref: main
+
+      - name: Setup Go
+        uses: ./ext/setup-go
+        with:
+          go-version: "1.23"
+
+      - name: Build
+        run: |
+          cd /workspace
+          go build -o /tmp/buller-runner ./cmd/runner
+          echo "Build successful"
+          /tmp/buller-runner --version 2>/dev/null || echo "(no --version flag)"

@@ -52,6 +52,7 @@ func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zero
 		cfg.DockerPidsLimit,
 		cfg.DockerNetworkMode,
 		resolver,
+		cfg.ExtDir,
 	)
 
 	jobBackend, err := backend.NewBackend(cfg.Backend, db, dockerCfg, logger)

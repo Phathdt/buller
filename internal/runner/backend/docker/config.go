@@ -13,6 +13,10 @@ type DockerConfig struct {
 
 	// Action resolver — required for uses: steps. If nil, action steps return an error.
 	Resolver *action.Resolver
+
+	// ExtDir is the host path to the built-in extensions directory (ext/).
+	// If non-empty, it will be symlinked into each job's workspace for local action resolution.
+	ExtDir string
 }
 
 // DefaultDockerConfig returns default Docker backend configuration

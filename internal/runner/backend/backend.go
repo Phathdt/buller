@@ -47,7 +47,8 @@ func NewBackend(backendType string, db *database.DB, dockerCfg docker.DockerConf
 
 // DockerConfig builds the Docker backend configuration from individual fields.
 // Pass a non-nil resolver to enable uses: steps (remote/local/docker actions).
-func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64, networkMode string, resolver *action.Resolver) docker.DockerConfig {
+// Pass a non-empty extDir to make built-in extensions (./ext/*) resolvable.
+func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64, networkMode string, resolver *action.Resolver, extDir string) docker.DockerConfig {
 	return docker.DockerConfig{
 		Image:       image,
 		CPUs:        cpus,
@@ -56,6 +57,7 @@ func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int6
 		NetworkMode: networkMode,
 		RunnerID:    runnerID,
 		Resolver:    resolver,
+		ExtDir:      extDir,
 	}
 }
 

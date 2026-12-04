@@ -24,6 +24,11 @@ type Config struct {
 	ActionRegistryURL   string // Default: https://github.com
 	ActionRegistryToken string // Optional: bearer token for private registries
 
+	// Built-in extensions directory (ext/). Symlinked into each job's workspace
+	// so that local action refs like `uses: ./ext/checkout` resolve correctly.
+	// Default: ./ext relative to working directory; override with BULLER_EXT_DIR.
+	ExtDir string
+
 	// JS action runtime
 	NodePath string // Override node binary path (PROWFISH_NODE_PATH)
 }
@@ -44,6 +49,7 @@ func Load() *Config {
 		ActionCacheDir:      getEnv("BULLER_ACTION_CACHE_DIR", ""),
 		ActionRegistryURL:   getEnv("BULLER_ACTION_REGISTRY_URL", "https://github.com"),
 		ActionRegistryToken: getEnv("BULLER_ACTION_REGISTRY_TOKEN", ""),
+		ExtDir:              getEnv("BULLER_EXT_DIR", "./ext"),
 		NodePath:            getEnv("PROWFISH_NODE_PATH", ""),
 	}
 }

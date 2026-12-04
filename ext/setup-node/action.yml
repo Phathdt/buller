@@ -1,0 +1,38 @@
+name: Setup Node
+description: Verify Node.js is available in the container
+inputs:
+  node-version:
+    description: Expected Node.js version (e.g. "20"). Warns if container version differs.
+    required: false
+    default: ""
+outputs:
+  node-version:
+    description: Actual Node.js version found
+    value: ${{ steps.check.outputs.node-version }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      name: Check Node.js version
+      shell: sh
+      run: |
+        set -e
+        if ! command -v node >/dev/null 2>&1; then
+          echo "::error::setup-node: 'node' binary not found. Use a node:* container image."
+          exit 1
+        fi
+
+        ACTUAL=$(node --version | sed 's/v//')
+        echo "Found Node.js $ACTUAL"
+        echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+
+        WANT="${INPUT_NODE_VERSION:-}"
+        if [ -n "$WANT" ]; then
+          WANT_MAJOR=$(echo "$WANT" | cut -d.)
+          ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d.)
+          if [ "$WANT_MAJOR" = "$ACTUAL_MAJOR" ]; then
+            echo "Node.js $ACTUAL_MAJOR matches requested $WANT_MAJOR ✓"
+          else
+            echo "::warning::setup-node: requested node $WANT but container has node $ACTUAL"
+          fi
+        fi
