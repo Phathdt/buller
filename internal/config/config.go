@@ -18,6 +18,14 @@ type Config struct {
 	DockerMemoryGB    int64   // Default: 2
 	DockerPidsLimit   int64   // Default: 1024
 	DockerNetworkMode string  // Default: "bridge", can be "none"
+
+	// Action resolver configuration
+	ActionCacheDir      string // Default: ~/.cache/buller/actions
+	ActionRegistryURL   string // Default: https://github.com
+	ActionRegistryToken string // Optional: bearer token for private registries
+
+	// JS action runtime
+	NodePath string // Override node binary path (PROWFISH_NODE_PATH)
 }
 
 // Load reads configuration from environment variables
@@ -32,6 +40,11 @@ func Load() *Config {
 		DockerMemoryGB:    getEnvInt("BULLER_DOCKER_MEMORY_GB", 2),
 		DockerPidsLimit:   getEnvInt("BULLER_DOCKER_PIDS_LIMIT", 1024),
 		DockerNetworkMode: getEnv("BULLER_DOCKER_NETWORK_MODE", "bridge"),
+
+		ActionCacheDir:      getEnv("BULLER_ACTION_CACHE_DIR", ""),
+		ActionRegistryURL:   getEnv("BULLER_ACTION_REGISTRY_URL", "https://github.com"),
+		ActionRegistryToken: getEnv("BULLER_ACTION_REGISTRY_TOKEN", ""),
+		NodePath:            getEnv("PROWFISH_NODE_PATH", ""),
 	}
 }
 

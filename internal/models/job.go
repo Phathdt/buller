@@ -69,3 +69,13 @@ const (
 	LogStreamStdout LogStream = "stdout"
 	LogStreamStderr LogStream = "stderr"
 )
+
+// StepOutput là output của một step, lưu DB để dùng trong expression ${{ steps.id.outputs.x }}
+//
+//	@name	StepOutput
+type StepOutput struct {
+	JobID  int64  `json:"job_id"`
+	StepID string `json:"step_id"`
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+}

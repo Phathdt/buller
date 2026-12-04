@@ -38,13 +38,20 @@ type Worker struct {
 
 // NewWorker creates a new worker instance with the configured execution backend
 func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zerolog.Logger) (*Worker, error) {
+	resolver := backend.NewResolver(backend.ResolverConfig{
+		CacheDir:    cfg.ActionCacheDir,
+		RegistryURL: cfg.ActionRegistryURL,
+		Token:       cfg.ActionRegistryToken,
+	}, logger)
+
 	dockerCfg := backend.DockerConfig(
 		runnerID,
 		cfg.DockerImage,
 		cfg.DockerCPUs,
 		cfg.DockerMemoryGB,
 		cfg.DockerPidsLimit,
-		cfg.DockerNetworkMode, // NEW: Network mode
+		cfg.DockerNetworkMode,
+		resolver,
 	)
 
 	jobBackend, err := backend.NewBackend(cfg.Backend, db, dockerCfg, logger)

@@ -129,3 +129,13 @@ func DurationToPgInterval(d time.Duration) pgtype.Interval {
 		Valid:        true,
 	}
 }
+
+// ToInternalStepOutput converts sqlc.StepOutput to models.StepOutput
+func ToInternalStepOutput(s sqlc.StepOutput) models.StepOutput {
+	return models.StepOutput{
+		JobID:  s.JobID,
+		StepID: s.StepID,
+		Key:    s.Key,
+		Value:  s.Value,
+	}
+}

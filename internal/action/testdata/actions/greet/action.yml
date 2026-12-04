@@ -1,0 +1,17 @@
+name: Greet
+description: Says hello
+inputs:
+  name:
+    description: Who to greet
+    required: true
+    default: World
+outputs:
+  greeting:
+    description: The greeting
+    value: ${{ steps.greet.outputs.message }}
+runs:
+  using: composite
+  steps:
+    - id: greet
+      name: Say hello
+      run: echo "Hello ${{ inputs.name }}"

@@ -1,0 +1,48 @@
+name: go-ci
+
+jobs:
+  build:
+    container: golang:1.23-alpine
+    env:
+      GOCACHE: /workspace/.cache/go-build
+      GOPATH: /workspace/.gopath
+    steps:
+      - name: Print Go version
+        run: go version
+
+      - name: Echo hello
+        run: |
+          echo "=== Go CI Pipeline ==="
+          echo "Starting build at $(date)"
+          echo "Workspace: ${{ github.workspace }}"
+
+      - name: Create sample Go project
+        run: |
+          mkdir -p /workspace/hello
+          cd /workspace/hello
+          go mod init hello-app
+          printf '%s\n' \
+            'package main' \
+            '' \
+            'import "fmt"' \
+            '' \
+            'func main() {' \
+            '    fmt.Println("Hello from Buller CI!")' \
+            '    fmt.Println("Build succeeded.")' \
+            '}' > main.go
+          echo "--- Created main.go ---"
+          cat main.go
+
+      - name: Go build
+        run: |
+          cd /workspace/hello
+          go build -o hello-app .
+          echo "Build artifact: $(ls -lh hello-app)"
+
+      - name: Run app
+        run: |
+          cd /workspace/hello
+          ./hello-app
+
+      - name: Echo done
+        run: echo "=== Pipeline complete ==="

@@ -52,3 +52,12 @@ type Runner struct {
 	JobsCompleted int32              `json:"jobs_completed"`
 	JobsFailed    int32              `json:"jobs_failed"`
 }
+
+// Outputs của từng step, dùng để evaluate ${{ steps.<id>.outputs.<key> }}
+type StepOutput struct {
+	JobID     int64              `json:"job_id"`
+	StepID    string             `json:"step_id"`
+	Key       string             `json:"key"`
+	Value     string             `json:"value"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}

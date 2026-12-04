@@ -22,17 +22,29 @@ func ParseWorkflow(workflowYAML string) (*models.Workflow, error) {
 		return nil, fmt.Errorf("workflow must have at least one job")
 	}
 
-	// Validate jobs have steps
 	for jobName, job := range workflow.Jobs {
 		if len(job.Steps) == 0 {
 			return nil, fmt.Errorf("job %s has no steps", jobName)
 		}
 		for i, step := range job.Steps {
-			if step.Run == "" {
-				return nil, fmt.Errorf("job %s step %d has empty run command", jobName, i)
+			if err := validateStep(step, jobName, i); err != nil {
+				return nil, err
 			}
 		}
 	}
 
 	return &workflow, nil
+}
+
+// validateStep kiểm tra mỗi step phải có đúng một trong: run hoặc uses
+func validateStep(step models.Step, jobName string, i int) error {
+	hasRun := step.Run != ""
+	hasUses := step.Uses != ""
+	if !hasRun && !hasUses {
+		return fmt.Errorf("job %s step %d: must have either 'run' or 'uses'", jobName, i)
+	}
+	if hasRun && hasUses {
+		return fmt.Errorf("job %s step %d: cannot have both 'run' and 'uses'", jobName, i)
+	}
+	return nil
 }

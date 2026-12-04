@@ -1,5 +1,7 @@
 package docker
 
+import "github.com/phathdt/buller/internal/action"
+
 // DockerConfig holds configuration for Docker backend
 type DockerConfig struct {
 	Image       string  // Container base image (default: ubuntu:22.04)
@@ -8,6 +10,9 @@ type DockerConfig struct {
 	PidsLimit   int64   // Max PIDs/processes (default: 1024)
 	NetworkMode string  // Network mode: "bridge" or "none" (default: bridge)
 	RunnerID    string  // Owning runner; used to scope stale-container cleanup
+
+	// Action resolver — required for uses: steps. If nil, action steps return an error.
+	Resolver *action.Resolver
 }
 
 // DefaultDockerConfig returns default Docker backend configuration

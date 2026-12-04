@@ -97,11 +97,14 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 		}
 	}()
 
-	// Step 3: Determine image to use (workflow.Image or config default)
+	// Step 3: Determine image to use.
+	// Use first job's container image if specified, otherwise fall back to runner default.
 	image := b.config.Image
-	if workflow.Image != "" {
-		image = workflow.Image
-		b.logger.Info().Str("image", image).Msg("using workflow-specified image")
+	for _, wfJob := range workflow.Jobs {
+		if wfJob.Container != "" {
+			image = wfJob.Container
+		}
+		break
 	}
 
 	// Step 4: Pull image if not present
@@ -154,7 +157,8 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	// Step 6: Execute workflow steps using shared executor
 	logStreamer := steps.NewLogStreamer(b.db, b.logger, steps.DefaultStepConfig())
 	stepRunner := NewDockerStepRunner(b.client, containerID, logStreamer, b.logger)
-	executor := steps.NewExecutor(stepRunner, logStreamer, b.logger)
+	executor := steps.NewExecutorWithResolver(stepRunner, logStreamer, b.logger, b.config.Resolver)
+	executor.SetDockerActionStep(steps.NewDockerActionStep(b.client, logStreamer, b.logger))
 
 	// Parse job environment variables
 	jobEnvVars := make(map[string]string)
@@ -162,6 +166,16 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 		for k, v := range job.EnvVars {
 			jobEnvVars[k] = v
 		}
+	}
+
+	// Merge workflow-level job env (job.env: in YAML) — lower priority than job.EnvVars from DB.
+	for _, wfJob := range workflow.Jobs {
+		for k, v := range wfJob.Env {
+			if _, exists := jobEnvVars[k]; !exists {
+				jobEnvVars[k] = v
+			}
+		}
+		break
 	}
 
 	// Execute all steps
