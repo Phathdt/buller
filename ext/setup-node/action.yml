@@ -1,0 +1,87 @@
+name: Setup Node
+description: Install the requested Node.js version if missing or mismatched
+inputs:
+  node-version:
+    description: Node.js major version to install (e.g. "20"). Required when Node is not pre-installed.
+    required: false
+    default: ""
+outputs:
+  node-version:
+    description: Actual Node.js version found or installed
+    value: ${{ steps.check.outputs.node-version }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      name: Check or install Node.js
+      shell: sh
+      run: |
+        set -e
+
+        WANT="${INPUT_NODE_VERSION:-}"
+
+        # Normalize WANT to a major version number
+        if [ -n "$WANT" ]; then
+          WANT=$(echo "$WANT" | sed 's/^v//' | cut -d. -f1)
+        fi
+
+        CURRENT=""
+        if command -v node >/dev/null 2>&1; then
+          CURRENT=$(node --version | sed 's/v//' | cut -d. -f1)
+        fi
+
+        # Already present and matching (or no version requested) — done
+        if [ -n "$CURRENT" ]; then
+          if [ -z "$WANT" ] || [ "$WANT" = "$CURRENT" ]; then
+            ACTUAL=$(node --version | sed 's/v//')
+            echo "Node.js $ACTUAL already available ✓"
+            echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Node.js $CURRENT present but version $WANT requested — installing $WANT"
+        fi
+
+        # Node missing or wrong version — install requested version from nodejs.org
+        if [ -z "$WANT" ]; then
+          echo "::error::setup-node: node-version input is required when Node.js is not pre-installed"
+          exit 1
+        fi
+
+        ARCH=$(uname -m)
+        case "$ARCH" in
+          x86_64)  ARCH=x64 ;;
+          aarch64) ARCH=arm64 ;;
+          *) echo "::error::setup-node: unsupported arch $ARCH"; exit 1 ;;
+        esac
+
+        # Resolve the latest full version for the requested major (e.g. 20 -> 20.18.1)
+        echo "Resolving latest Node.js $WANT.x release..."
+        VERSION=$(curl -fsSL "https://nodejs.org/dist/latest-v${WANT}.x/" \
+          | grep -oE "node-v${WANT}\.[0-9]+\.[0-9]+" | head -1 | cut -d- -f3)
+        if [ -z "$VERSION" ]; then
+          echo "::error::setup-node: could not resolve a Node.js release for major version $WANT"
+          exit 1
+        fi
+
+        TARBALL="node-v${VERSION}-linux-${ARCH}.tar.gz"
+        URL="https://nodejs.org/dist/v${VERSION}/${TARBALL}"
+        echo "Downloading $URL"
+        curl -fsSL "$URL" -o "/tmp/${TARBALL}"
+
+        # Extract into /usr/local: node/npm land in /usr/local/bin (before /usr/bin in PATH)
+        tar -C /usr/local --strip-components=1 -xzf "/tmp/${TARBALL}"
+        rm -f "/tmp/${TARBALL}"
+
+        # Make sure /usr/local/bin wins over any distro node
+        echo "PATH=/usr/local/bin:$PATH" >> "$GITHUB_ENV"
+        export PATH="/usr/local/bin:$PATH"
+
+        hash -r 2>/dev/null || true
+
+        ACTUAL=$(node --version | sed 's/v//')
+        if [ "$(echo "$ACTUAL" | cut -d. -f1)" != "$WANT" ]; then
+          echo "::error::setup-node: installed node $ACTUAL but expected major $WANT"
+          exit 1
+        fi
+        echo "Installed Node.js $ACTUAL ✓"
+        echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"

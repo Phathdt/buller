@@ -1,0 +1,33 @@
+name: builtin-ext-demo
+jobs:
+  build:
+    container: ubuntu:24.04
+    steps:
+      - name: Install dependencies
+        run: apt-get update -qq && apt-get install -y --no-install-recommends git curl ca-certificates
+
+      - name: Checkout code
+        uses: ./ext/checkout
+        with:
+          repository: https://github.com/Phathdt/buller.git
+          ref: main
+
+      - name: Setup Go
+        uses: ./ext/setup-go
+        with:
+          go-version: "1.23"
+
+      - name: Setup Node
+        uses: ./ext/setup-node
+        with:
+          node-version: "20"
+
+      - name: Build
+        run: |
+          cd /workspace
+          go build -o /tmp/buller-runner ./cmd/runner
+          echo "Build successful"
+          /tmp/buller-runner --version 2>/dev/null || echo "(no --version flag)"
+
+      - name: Verify Node
+        run: node --version

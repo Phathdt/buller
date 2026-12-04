@@ -69,6 +69,15 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 
 	b.logger.Info().Int64("job_id", job.ID).Str("workspace", workspaceDir).Msg("workspace created")
 
+	// Step 1b: Symlink the built-in extensions dir into the workspace so that
+	// local action refs like `uses: ./ext/checkout` are resolvable on the host
+	// and their scripts execute at /workspace/ext inside the container.
+	if b.config.ExtDir != "" {
+		if err := mountExtDir(b.config.ExtDir, workspaceDir, b.logger); err != nil {
+			b.logger.Warn().Err(err).Str("ext_dir", b.config.ExtDir).Msg("failed to mount ext dir into workspace (local actions may not resolve)")
+		}
+	}
+
 	// Step 2: Create per-job bridge network (conditional based on NetworkMode)
 	var networkID string
 	if b.config.NetworkMode == "bridge" {
@@ -255,6 +264,35 @@ func shortID(id string) string {
 		return id[:12]
 	}
 	return id
+}
+
+// mountExtDir symlinks the source ext directory into workspaceDir/ext so that
+// local action refs like `uses: ./ext/checkout` are resolvable on the host
+// and accessible inside the container at /workspace/ext (since workspaceDir
+// is bind-mounted to /workspace).
+func mountExtDir(extDirSrc, workspaceDir string, logger zerolog.Logger) error {
+	if _, err := os.Stat(extDirSrc); os.IsNotExist(err) {
+		return fmt.Errorf("ext dir does not exist: %s", extDirSrc)
+	}
+
+	extDirDest := fmt.Sprintf("%s/ext", workspaceDir)
+
+	// Remove any existing ext dir/symlink
+	if err := os.RemoveAll(extDirDest); err != nil {
+		return fmt.Errorf("failed to remove existing ext dir: %w", err)
+	}
+
+	// Symlink workspaceDir/ext -> extDirSrc so the resolver and container both see it
+	if err := os.Symlink(extDirSrc, extDirDest); err != nil {
+		return fmt.Errorf("failed to symlink ext dir: %w", err)
+	}
+
+	logger.Debug().
+		Str("src", extDirSrc).
+		Str("dest", extDirDest).
+		Msg("symlinked ext dir into workspace")
+
+	return nil
 }
 
 // Close releases Docker client resources

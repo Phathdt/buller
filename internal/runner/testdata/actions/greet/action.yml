@@ -1,0 +1,19 @@
+name: Greet
+description: Says hello to a name via composite steps
+inputs:
+  name:
+    description: Who to greet
+    required: false
+    default: World
+outputs:
+  greeting:
+    description: The greeting message
+    value: ${{ steps.greet.outputs.message }}
+runs:
+  using: composite
+  steps:
+    - id: greet
+      name: Say hello
+      run: |
+        echo "Hello ${{ inputs.name }}"
+        echo "message=Hello ${{ inputs.name }}" >> $GITHUB_OUTPUT

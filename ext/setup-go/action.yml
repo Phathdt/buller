@@ -1,0 +1,65 @@
+name: Setup Go
+description: Install Go toolchain if missing, or verify version if already present
+inputs:
+  go-version:
+    description: Expected Go version (e.g. "1.23"). Required when Go is not pre-installed.
+    required: false
+    default: ""
+outputs:
+  go-version:
+    description: Actual Go version found or installed
+    value: ${{ steps.check.outputs.go-version }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      name: Check or install Go
+      shell: sh
+      run: |
+        set -e
+
+        if command -v go >/dev/null 2>&1; then
+          ACTUAL=$(go version | awk '{print $3}' | sed 's/go//')
+          WANT="${INPUT_GO_VERSION:-}"
+          if [ -n "$WANT" ]; then
+            WANT_MAJOR=$(echo "$WANT" | cut -d. -f1-2)
+            ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d. -f1-2)
+            if [ "$WANT_MAJOR" = "$ACTUAL_MAJOR" ]; then
+              echo "Go $ACTUAL already available ✓"
+            else
+              echo "::warning::setup-go: requested go $WANT but container has go $ACTUAL"
+            fi
+          else
+            echo "Go $ACTUAL already available ✓"
+          fi
+          echo "go-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Go is not present — install it
+        WANT="${INPUT_GO_VERSION:-}"
+        if [ -z "$WANT" ]; then
+          echo "::error::setup-go: go-version input is required when Go is not pre-installed"
+          exit 1
+        fi
+
+        ARCH=$(uname -m)
+        case "$ARCH" in
+          x86_64)  ARCH=amd64 ;;
+          aarch64) ARCH=arm64 ;;
+          *) echo "::error::setup-go: unsupported arch $ARCH"; exit 1 ;;
+        esac
+
+        TARBALL="go${WANT}.linux-${ARCH}.tar.gz"
+        URL="https://go.dev/dl/${TARBALL}"
+        echo "Downloading $URL"
+        curl -fsSL "$URL" -o "/tmp/${TARBALL}"
+        tar -C /usr/local -xzf "/tmp/${TARBALL}"
+        rm -f "/tmp/${TARBALL}"
+
+        echo "PATH=/usr/local/go/bin:$PATH" >> "$GITHUB_ENV"
+        export PATH="/usr/local/go/bin:$PATH"
+
+        ACTUAL=$(/usr/local/go/bin/go version | awk '{print $3}' | sed 's/go//')
+        echo "Installed Go $ACTUAL ✓"
+        echo "go-version=$ACTUAL" >> "$GITHUB_OUTPUT"

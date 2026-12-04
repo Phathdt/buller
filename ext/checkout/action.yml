@@ -1,0 +1,73 @@
+name: Checkout
+description: Clone a git repository into the workspace
+inputs:
+  repository:
+    description: Git repository URL to clone
+    required: false
+    default: ""
+  ref:
+    description: Branch, tag, or SHA to checkout
+    required: false
+    default: ""
+  path:
+    description: Relative path under workspace to clone into
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - name: Clone repository
+      shell: sh
+      run: |
+        set -e
+
+        if ! command -v git >/dev/null 2>&1; then
+          echo "::error::checkout: 'git' binary not found in the container image"
+          exit 1
+        fi
+
+        REPO="${INPUT_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+        REF="${INPUT_REF:-${GITHUB_REF:-}}"
+        INPUT_PATH="${INPUT_PATH:-.}"
+
+        # Guard against path traversal via INPUT_PATH
+        case "$INPUT_PATH" in
+          /*|*..*)
+            echo "::error::checkout: path must be relative and must not contain '..'"
+            exit 1 ;;
+        esac
+
+        # Normalize ref: refs/heads/<branch> or refs/tags/<tag> -> plain name
+        case "$REF" in
+          refs/heads/*) REF="${REF#refs/heads/}" ;;
+          refs/tags/*) REF="${REF#refs/tags/}" ;;
+        esac
+
+        DEST="${GITHUB_WORKSPACE:-/workspace}/${INPUT_PATH}"
+
+        if [ -z "$REPO" ]; then
+          echo "::error::checkout: repository input or GITHUB_REPOSITORY env var is required"
+          exit 1
+        fi
+
+        # Expand REPO shorthand: owner/repo -> https://github.com/owner/repo.git
+        case "$REPO" in
+          http://*|https://*|git@*|ssh://*|/*|./*|../*) : ;;
+          *) REPO="https://github.com/${REPO}.git" ;;
+        esac
+
+        mkdir -p "$DEST"
+
+        echo "Cloning $REPO into $DEST"
+        if [ -z "$REF" ]; then
+          git clone --depth 1 -- "$REPO" "$DEST" 2>&1
+        elif echo "$REF" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+          # Full commit SHA: clone default branch, then fetch and checkout the SHA
+          git clone --no-checkout --depth 1 -- "$REPO" "$DEST" 2>&1
+          git -C "$DEST" fetch --depth 1 origin -- "$REF" 2>&1
+          git -C "$DEST" checkout --detach FETCH_HEAD 2>&1
+        else
+          git clone --depth 1 --branch -- "$REF" "$REPO" "$DEST" 2>&1
+        fi
+
+        echo "Checkout complete: $(ls "$DEST" | head -5)"
