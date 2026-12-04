@@ -1,0 +1,65 @@
+name: rust-ci
+
+jobs:
+  build:
+    container: rust:1.82
+    env:
+      CARGO_HOME: /workspace/.cargo
+    steps:
+      - name: Print Rust version
+        run: rustc --version && cargo --version
+
+      - name: Echo hello
+        run: |
+          echo "=== Rust CI Pipeline ==="
+          echo "Starting build at $(date)"
+
+      - name: Create Rust project
+        run: |
+          cd /workspace
+          cargo init --name buller-rust-demo hello-app 2>&1
+          echo "--- src/main.rs (default) ---"
+          cat hello-app/src/main.rs
+
+      - name: Write app code
+        run: |
+          printf '%s\n' \
+            'fn greet(name: &str) -> String {' \
+            '    format!("Hello, {} from Buller CI!", name)' \
+            '}' \
+            '' \
+            '#[cfg(test)]' \
+            'mod tests {' \
+            '    use super::*;' \
+            '' \
+            '    #[test]' \
+            '    fn test_greet() {' \
+            '        assert_eq!(greet("Test"), "Hello, Test from Buller CI!");' \
+            '    }' \
+            '}' \
+            '' \
+            'fn main() {' \
+            '    println!("{}", greet("World"));' \
+            '    println!("Rust build succeeded.");' \
+            '}' > /workspace/hello-app/src/main.rs
+          echo "--- src/main.rs ---"
+          cat /workspace/hello-app/src/main.rs
+
+      - name: cargo build
+        run: |
+          cd /workspace/hello-app
+          cargo build --release 2>&1
+          echo "Build artifact: $(ls -lh target/release/buller-rust-demo)"
+
+      - name: cargo test
+        run: |
+          cd /workspace/hello-app
+          cargo test 2>&1
+
+      - name: Run app
+        run: |
+          cd /workspace/hello-app
+          ./target/release/buller-rust-demo
+
+      - name: Echo done
+        run: echo "=== Rust Pipeline complete ==="
