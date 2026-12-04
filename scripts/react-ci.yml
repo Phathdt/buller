@@ -1,0 +1,72 @@
+name: react-ci
+
+jobs:
+  build:
+    container: node:20-alpine
+    env:
+      NPM_CONFIG_CACHE: /workspace/.npm
+    steps:
+      - name: Print Node version
+        run: node --version && npm --version
+
+      - name: Echo hello
+        run: |
+          echo "=== React CI Pipeline ==="
+          echo "Starting build at $(date)"
+
+      - name: Create package.json
+        run: |
+          mkdir -p /workspace/react-app
+          cd /workspace/react-app
+          printf '%s\n' \
+            '{' \
+            '  "name": "buller-react-demo",' \
+            '  "version": "1.0.0",' \
+            '  "type": "module",' \
+            '  "scripts": {' \
+            '    "build": "vite build"' \
+            '  },' \
+            '  "dependencies": {' \
+            '    "react": "^18.2.0",' \
+            '    "react-dom": "^18.2.0"' \
+            '  },' \
+            '  "devDependencies": {' \
+            '    "@vitejs/plugin-react": "^4.0.0",' \
+            '    "vite": "^5.0.0"' \
+            '  }' \
+            '}' > package.json
+
+      - name: Create source files
+        run: |
+          cd /workspace/react-app
+          mkdir -p src
+          printf '%s\n' \
+            'import { defineConfig } from "vite";' \
+            'import react from "@vitejs/plugin-react";' \
+            'export default defineConfig({ plugins: [react()] });' > vite.config.js
+          printf '%s\n' \
+            '<!doctype html>' \
+            '<html><head><title>Buller CI</title></head>' \
+            '<body><div id="root"></div>' \
+            '<script type="module" src="/src/main.jsx"></script>' \
+            '</body></html>' > index.html
+          printf '%s\n' \
+            'import React from "react";' \
+            'import { createRoot } from "react-dom/client";' \
+            'function App() { return React.createElement("h1", null, "Hello from Buller CI!"); }' \
+            'createRoot(document.getElementById("root")).render(React.createElement(App));' > src/main.jsx
+
+      - name: npm install
+        run: |
+          cd /workspace/react-app
+          npm install 2>&1 | tail -3
+
+      - name: npm build
+        run: |
+          cd /workspace/react-app
+          npm run build
+          echo "--- Build output ---"
+          ls -lh dist/
+
+      - name: Echo done
+        run: echo "=== React Pipeline complete ==="

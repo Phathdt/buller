@@ -1,0 +1,66 @@
+name: nodejs-ci
+
+jobs:
+  build:
+    container: node:20-alpine
+    env:
+      NPM_CONFIG_CACHE: /workspace/.npm
+    steps:
+      - name: Print Node version
+        run: node --version && npm --version
+
+      - name: Echo hello
+        run: |
+          echo "=== Node.js CI Pipeline ==="
+          echo "Starting build at $(date)"
+
+      - name: Create package.json
+        run: |
+          mkdir -p /workspace/app
+          cd /workspace/app
+          printf '%s\n' \
+            '{' \
+            '  "name": "buller-nodejs-demo",' \
+            '  "version": "1.0.0",' \
+            '  "description": "Demo app for Buller CI",' \
+            '  "main": "index.js",' \
+            '  "scripts": {' \
+            '    "start": "node index.js",' \
+            '    "test": "node test.js"' \
+            '  }' \
+            '}' > package.json
+          echo "--- package.json ---"
+          cat package.json
+
+      - name: Create app files
+        run: |
+          cd /workspace/app
+          printf '%s\n' \
+            'function greet(name) {' \
+            '  return "Hello, " + name + " from Buller CI!";' \
+            '}' \
+            '' \
+            'module.exports = { greet };' \
+            '' \
+            'if (require.main === module) {' \
+            '  console.log(greet("World"));' \
+            '  console.log("Node.js build succeeded.");' \
+            '}' > index.js
+          printf '%s\n' \
+            'const { greet } = require("./index");' \
+            'const result = greet("Test");' \
+            'console.assert(result === "Hello, Test from Buller CI!", "greet failed");' \
+            'console.log("All tests passed!");' > test.js
+
+      - name: Run tests
+        run: |
+          cd /workspace/app
+          npm test
+
+      - name: Run app
+        run: |
+          cd /workspace/app
+          npm start
+
+      - name: Echo done
+        run: echo "=== Node.js Pipeline complete ==="

@@ -138,3 +138,8 @@ func (ls *LogStreamer) Stop() {
 	close(ls.stopCh)
 	ls.wg.Wait()
 }
+
+// DB returns the underlying database handle for callers that need direct query access.
+func (ls *LogStreamer) DB() *database.DB {
+	return ls.db
+}

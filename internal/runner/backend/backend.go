@@ -3,7 +3,10 @@ package backend
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 
+	"github.com/phathdt/buller/internal/action"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/backend/docker"
@@ -22,6 +25,13 @@ type Backend interface {
 	Close() error
 }
 
+// ResolverConfig holds configuration for the action resolver.
+type ResolverConfig struct {
+	CacheDir    string // default: ~/.cache/buller/actions
+	RegistryURL string // default: https://github.com
+	Token       string // optional bearer token
+}
+
 // NewBackend creates a backend by name. The Docker configuration carries the
 // owning runner ID, which containers are labeled with for stale cleanup.
 func NewBackend(backendType string, db *database.DB, dockerCfg docker.DockerConfig, logger zerolog.Logger) (Backend, error) {
@@ -35,9 +45,9 @@ func NewBackend(backendType string, db *database.DB, dockerCfg docker.DockerConf
 	}
 }
 
-// DockerConfig builds the Docker backend configuration from the runner ID and
-// the values loaded from the environment.
-func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64, networkMode string) docker.DockerConfig {
+// DockerConfig builds the Docker backend configuration from individual fields.
+// Pass a non-nil resolver to enable uses: steps (remote/local/docker actions).
+func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int64, networkMode string, resolver *action.Resolver) docker.DockerConfig {
 	return docker.DockerConfig{
 		Image:       image,
 		CPUs:        cpus,
@@ -45,5 +55,23 @@ func DockerConfig(runnerID, image string, cpus float64, memoryGB, pidsLimit int6
 		PidsLimit:   pidsLimit,
 		NetworkMode: networkMode,
 		RunnerID:    runnerID,
+		Resolver:    resolver,
 	}
+}
+
+// NewResolver constructs an action.Resolver from the given config and logger.
+// If cfg.CacheDir is empty it defaults to ~/.cache/buller/actions.
+func NewResolver(cfg ResolverConfig, logger zerolog.Logger) *action.Resolver {
+	cacheDir := cfg.CacheDir
+	if cacheDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "/tmp"
+		}
+		cacheDir = filepath.Join(home, ".cache", "buller", "actions")
+	}
+	return action.NewResolver(action.RegistryConfig{
+		BaseURL: cfg.RegistryURL,
+		Token:   cfg.Token,
+	}, cacheDir, logger)
 }
