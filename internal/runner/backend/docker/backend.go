@@ -205,7 +205,7 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	if job.JobName != nil {
 		jobName = *job.JobName
 	}
-	if err := executor.ExecuteSteps(ctx, job.ID, "/workspace", jobEnvVars, workflow, jobName); err != nil {
+	if err := executor.ExecuteSteps(ctx, job.ID, "/workspace", jobEnvVars, job.Secrets, workflow, jobName); err != nil {
 		return fmt.Errorf("step execution failed: %w", err)
 	}
 

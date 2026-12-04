@@ -81,8 +81,9 @@ func (e *Executor) SetDockerActionStep(d *DockerActionStep) {
 // ExecuteSteps runs all steps in a workflow job sequentially, then drains the
 // post-step queue in reverse order. jobName selects which job in the workflow
 // to execute; pass "" or a name that doesn't exist to fall back to the first job
-// (backward compat for single-job workflows).
-func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, workflow *models.Workflow, jobName string) error {
+// (backward compat for single-job workflows). secrets populates
+// ${{ secrets.KEY }} expressions; pass nil when no secrets are needed.
+func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, secrets map[string]string, workflow *models.Workflow, jobName string) error {
 	// Start periodic log flusher.
 	e.logStreamer.StartFlusher(ctx)
 	defer e.logStreamer.Stop()
@@ -97,6 +98,7 @@ func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string
 	evalCtx := &expr.EvalContext{
 		Steps:     make(map[string]expr.StepResult),
 		Env:       copyStringMap(jobEnv),
+		Secrets:   secrets,
 		JobStatus: "success",
 		Github: map[string]interface{}{
 			"workspace": workDir,

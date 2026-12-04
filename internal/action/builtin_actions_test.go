@@ -94,3 +94,31 @@ func TestParseActionYAML_SetupNode(t *testing.T) {
 		t.Error("missing output 'node-version'")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// ext/setup-claude
+// ---------------------------------------------------------------------------
+
+func TestParseActionYAML_SetupClaude(t *testing.T) {
+	dir := filepath.Join(repoRoot(t), "ext", "setup-claude")
+	action, err := ParseActionYAML(dir)
+	if err != nil {
+		t.Fatalf("ParseActionYAML(setup-claude): %v", err)
+	}
+
+	if action.Runs.Using != "composite" {
+		t.Errorf("runs.using: want composite, got %q", action.Runs.Using)
+	}
+	if len(action.Runs.Steps) != 1 {
+		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	}
+
+	for _, key := range []string{"api-key", "base-url", "version"} {
+		if _, ok := action.Inputs[key]; !ok {
+			t.Errorf("missing input %q", key)
+		}
+	}
+	if _, ok := action.Outputs["claude-version"]; !ok {
+		t.Error("missing output 'claude-version'")
+	}
+}

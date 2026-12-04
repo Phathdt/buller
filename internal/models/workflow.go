@@ -6,6 +6,15 @@ type Workflow struct {
 	On   interface{}            `yaml:"on"`
 	Env  map[string]string      `yaml:"env"`
 	Jobs map[string]WorkflowJob `yaml:"jobs"`
+	// Secrets declares the secret names this workflow expects (top-level
+	// `secrets:`). It documents intent; values are supplied at job creation.
+	Secrets map[string]WorkflowSecret `yaml:"secrets"`
+}
+
+// WorkflowSecret declares a single workflow-level secret.
+type WorkflowSecret struct {
+	Description string `yaml:"description"`
+	Required    bool   `yaml:"required"`
 }
 
 // WorkflowJob represents a job in the workflow

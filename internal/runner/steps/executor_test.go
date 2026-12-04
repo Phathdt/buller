@@ -48,7 +48,7 @@ func TestExecutor_IfFalse_StepSkipped(t *testing.T) {
 	wf := makeWorkflow([]models.Step{
 		{Name: "skipped", Run: "echo hi", If: "false"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, nil, wf, "job"); err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 }
@@ -59,7 +59,7 @@ func TestExecutor_IfTrue_StepRuns(t *testing.T) {
 	wf := makeWorkflow([]models.Step{
 		{Name: "runs", Run: "echo hi", If: "true"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, nil, wf, "job"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -88,7 +88,7 @@ func TestExecutor_ContinueOnError_JobContinues(t *testing.T) {
 		{Name: "fail-ok", Run: "exit 1", ContinueOnError: true},
 		{Name: "after", Run: "echo after"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, nil, wf, "job"); err != nil {
 		t.Fatalf("expected job to continue, got: %v", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestExecutor_StepFail_StopsJob(t *testing.T) {
 	wf := makeWorkflow([]models.Step{
 		{Name: "fail", Run: "exit 1"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, wf, "job"); err == nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, "/tmp", nil, nil, wf, "job"); err == nil {
 		t.Fatal("expected error for failing step")
 	}
 }
@@ -123,7 +123,7 @@ func TestExecutor_LocalCompositeAction(t *testing.T) {
 			With: map[string]string{"name": "World"},
 		},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, testdataDir, nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, testdataDir, nil, nil, wf, "job"); err != nil {
 		t.Fatalf("composite action failed: %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestExecutor_InjectGitHubEnvVars_UserEnvWins(t *testing.T) {
 	}
 	exec := newTestExecutor(captureRunner, nil)
 
-	if err := exec.ExecuteSteps(context.Background(), 1, "/workspace", jobEnv, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, "/workspace", jobEnv, nil, wf, "job"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -257,7 +257,7 @@ func TestCollectGitHubEnv_PersistsToNextStep(t *testing.T) {
 		{Name: "set-env", Run: "echo writing env"},
 		{Name: "use-env", Run: "echo using env"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, nil, wf, "job"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(envs) != 2 {
@@ -305,7 +305,7 @@ func TestCollectGitHubEnv_ExprContextUpdated(t *testing.T) {
 		{Name: "set-env", Run: "echo writing env"},
 		{Name: "use-env", Run: "echo using env", If: "env.MY_VAR == 'world'"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, nil, wf, "job"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if secondStepCtx == nil {
@@ -347,7 +347,7 @@ func TestCollectGitHubEnv_FileResetBeforeRunStep(t *testing.T) {
 		{Name: "second", Run: "echo 2"},
 		{Name: "third", Run: "echo 3"},
 	})
-	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, wf, "job"); err != nil {
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, nil, wf, "job"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if runCount != 3 {
@@ -399,5 +399,72 @@ func TestParseGitHubEnvFile_Missing(t *testing.T) {
 	}
 	if vars != nil {
 		t.Errorf("expected nil vars for missing file, got %v", vars)
+	}
+}
+
+func TestExecuteSteps_SecretsPopulateEnv(t *testing.T) {
+	workDir := t.TempDir()
+
+	// Capture the env the runner receives for the step.
+	var capturedEnv map[string]string
+	captureRunner := &stubRunnerCapture{
+		onRun: func(ctx context.Context, stepCtx *StepContext) (*StepResult, error) {
+			capturedEnv = stepCtx.EnvVars
+			return &StepResult{ExitCode: 0}, nil
+		},
+	}
+	exec := newTestExecutor(captureRunner, nil)
+
+	// The step's env: block references ${{ secrets.ANTHROPIC_API_KEY }} — it
+	// must resolve to the value passed via the secrets parameter.
+	wf := makeWorkflow([]models.Step{
+		{
+			Name: "use-secret",
+			Run:  "echo using secret",
+			Env:  map[string]string{"API_KEY": "${{ secrets.ANTHROPIC_API_KEY }}"},
+		},
+	})
+	secrets := map[string]string{"ANTHROPIC_API_KEY": "sk-test-123"}
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, secrets, wf, "job"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if capturedEnv["API_KEY"] != "sk-test-123" {
+		t.Errorf("API_KEY: got %q, want %q", capturedEnv["API_KEY"], "sk-test-123")
+	}
+}
+
+func TestExecuteSteps_SecretsInWithInputs(t *testing.T) {
+	// A uses: step's with: values are evaluated against the parent eval
+	// context, so ${{ secrets.* }} must resolve there too. Requires the
+	// testdata composite action (actions/greet); skipped when absent.
+	testdataDir := filepath.Join("..", "testdata")
+	if _, err := os.Stat(filepath.Join(testdataDir, "actions", "greet", "action.yml")); err != nil {
+		t.Skip("testdata/actions/greet not found")
+	}
+	workDir := testdataDir
+
+	var capturedEnv map[string]string
+	captureRunner := &stubRunnerCapture{
+		onRun: func(ctx context.Context, stepCtx *StepContext) (*StepResult, error) {
+			capturedEnv = stepCtx.EnvVars
+			return &StepResult{ExitCode: 0}, nil
+		},
+	}
+	resolver := action.NewResolver(action.RegistryConfig{}, "", zerolog.Nop())
+	exec := newTestExecutor(captureRunner, resolver)
+
+	wf := makeWorkflow([]models.Step{
+		{
+			Name: "uses-secret",
+			Uses: "./actions/greet",
+			With: map[string]string{"name": "${{ secrets.ANTHROPIC_API_KEY }}"},
+		},
+	})
+	secrets := map[string]string{"ANTHROPIC_API_KEY": "sk-with-456"}
+	if err := exec.ExecuteSteps(context.Background(), 1, workDir, nil, secrets, wf, "job"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if capturedEnv["INPUT_NAME"] != "sk-with-456" {
+		t.Errorf("INPUT_NAME: got %q, want %q", capturedEnv["INPUT_NAME"], "sk-with-456")
 	}
 }

@@ -1,0 +1,64 @@
+name: Setup Claude Code
+description: Install Claude Code CLI and configure API credentials
+inputs:
+  version:
+    description: Claude Code npm version to install (e.g. "latest", "1.0.0")
+    required: false
+    default: "latest"
+  api-key:
+    description: Anthropic API key (ANTHROPIC_API_KEY). Pass via secrets.
+    required: false
+    default: ""
+  base-url:
+    description: Custom Anthropic API base URL (ANTHROPIC_BASE_URL). For proxies or alternative endpoints.
+    required: false
+    default: ""
+outputs:
+  claude-version:
+    description: Installed Claude Code version
+    value: ${{ steps.install.outputs.claude-version }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      name: Install Claude Code CLI
+      shell: sh
+      run: |
+        set -e
+
+        if ! command -v node >/dev/null 2>&1; then
+          echo "::error::setup-claude: Node.js is required. Add ./ext/setup-node before this step."
+          exit 1
+        fi
+
+        WANT="${INPUT_VERSION:-latest}"
+
+        if command -v claude >/dev/null 2>&1; then
+          CURRENT=$(claude --version 2>/dev/null || echo "unknown")
+          if [ "$WANT" = "latest" ] || [ "$WANT" = "$CURRENT" ]; then
+            echo "Claude Code $CURRENT already available ✓"
+            echo "claude-version=$CURRENT" >> "$GITHUB_OUTPUT"
+            # Still configure env even if already installed
+          else
+            echo "Upgrading Claude Code $CURRENT → $WANT"
+            npm install -g "@anthropic-ai/claude-code@${WANT}"
+          fi
+        else
+          echo "Installing Claude Code@${WANT}..."
+          npm install -g "@anthropic-ai/claude-code@${WANT}"
+        fi
+
+        ACTUAL=$(claude --version 2>/dev/null || echo "unknown")
+        echo "Claude Code $ACTUAL installed ✓"
+        echo "claude-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+
+        # Configure API credentials via GITHUB_ENV so all subsequent steps inherit them
+        API_KEY="${INPUT_API_KEY:-}"
+        if [ -n "$API_KEY" ]; then
+          echo "ANTHROPIC_API_KEY=$API_KEY" >> "$GITHUB_ENV"
+        fi
+
+        BASE_URL="${INPUT_BASE_URL:-}"
+        if [ -n "$BASE_URL" ]; then
+          echo "ANTHROPIC_BASE_URL=$BASE_URL" >> "$GITHUB_ENV"
+        fi
