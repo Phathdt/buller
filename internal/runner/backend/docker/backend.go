@@ -98,13 +98,26 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	}()
 
 	// Step 3: Determine image to use.
-	// Use first job's container image if specified, otherwise fall back to runner default.
+	// For multi-job workflows, look up the specific job by name. For single-job
+	// workflows (backward compat: job_name is nil/empty), fall back to the first
+	// job in the map.
 	image := b.config.Image
-	for _, wfJob := range workflow.Jobs {
-		if wfJob.Container != "" {
-			image = wfJob.Container
+	var selectedJob *models.WorkflowJob
+	if job.JobName != nil && *job.JobName != "" {
+		if wfJob, ok := workflow.Jobs[*job.JobName]; ok {
+			selectedJob = &wfJob
 		}
-		break
+	}
+	if selectedJob == nil {
+		// Backward compat: single-job path or job name not found — use first entry.
+		for _, wfJob := range workflow.Jobs {
+			wfJobCopy := wfJob
+			selectedJob = &wfJobCopy
+			break
+		}
+	}
+	if selectedJob != nil && selectedJob.Container != "" {
+		image = selectedJob.Container
 	}
 
 	// Step 4: Pull image if not present
@@ -169,17 +182,21 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	}
 
 	// Merge workflow-level job env (job.env: in YAML) — lower priority than job.EnvVars from DB.
-	for _, wfJob := range workflow.Jobs {
-		for k, v := range wfJob.Env {
+	// Use the same selectedJob logic to pick the correct job's env.
+	if selectedJob != nil {
+		for k, v := range selectedJob.Env {
 			if _, exists := jobEnvVars[k]; !exists {
 				jobEnvVars[k] = v
 			}
 		}
-		break
 	}
 
-	// Execute all steps
-	if err := executor.ExecuteSteps(ctx, job.ID, "/workspace", jobEnvVars, workflow); err != nil {
+	// Execute all steps for the selected job
+	jobName := ""
+	if job.JobName != nil {
+		jobName = *job.JobName
+	}
+	if err := executor.ExecuteSteps(ctx, job.ID, "/workspace", jobEnvVars, workflow, jobName); err != nil {
 		return fmt.Errorf("step execution failed: %w", err)
 	}
 

@@ -98,6 +98,9 @@ func (s *Server) registerRoutes() {
 	// Job management
 	s.registerJobRoutes(api)
 
+	// Workflow runs
+	s.registerRunRoutes(api)
+
 	// Logs
 	s.registerLogRoutes(api)
 

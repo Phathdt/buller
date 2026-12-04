@@ -27,7 +27,7 @@ WHERE id = (
   FOR UPDATE SKIP LOCKED
   LIMIT 1
 )
-RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at
+RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs
 `
 
 type ClaimJobParams struct {
@@ -56,6 +56,9 @@ func (q *Queries) ClaimJob(ctx context.Context, arg ClaimJobParams) (Job, error)
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.CompletedAt,
+		&i.WorkflowRunID,
+		&i.JobName,
+		&i.Needs,
 	)
 	return i, err
 }
@@ -80,11 +83,14 @@ INSERT INTO jobs (
   env_vars,
   priority,
   max_attempts,
-  timeout_seconds
+  timeout_seconds,
+  workflow_run_id,
+  job_name,
+  needs
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at
+RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs
 `
 
 type CreateJobParams struct {
@@ -95,6 +101,9 @@ type CreateJobParams struct {
 	Priority       int32    `json:"priority"`
 	MaxAttempts    int32    `json:"max_attempts"`
 	TimeoutSeconds int32    `json:"timeout_seconds"`
+	WorkflowRunID  *int64   `json:"workflow_run_id"`
+	JobName        *string  `json:"job_name"`
+	Needs          []string `json:"needs"`
 }
 
 func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, error) {
@@ -106,6 +115,9 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, erro
 		arg.Priority,
 		arg.MaxAttempts,
 		arg.TimeoutSeconds,
+		arg.WorkflowRunID,
+		arg.JobName,
+		arg.Needs,
 	)
 	var i Job
 	err := row.Scan(
@@ -126,6 +138,9 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.CompletedAt,
+		&i.WorkflowRunID,
+		&i.JobName,
+		&i.Needs,
 	)
 	return i, err
 }
@@ -162,7 +177,7 @@ func (q *Queries) CreateLog(ctx context.Context, arg CreateLogParams) error {
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs FROM jobs
 WHERE id = $1
 `
 
@@ -187,6 +202,9 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.CompletedAt,
+		&i.WorkflowRunID,
+		&i.JobName,
+		&i.Needs,
 	)
 	return i, err
 }
@@ -327,7 +345,7 @@ func (q *Queries) Heartbeat(ctx context.Context, arg HeartbeatParams) error {
 }
 
 const listJobs = `-- name: ListJobs :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs FROM jobs
 WHERE ($3::text IS NULL OR status = $3::text)
 ORDER BY created_at DESC
 LIMIT $1
@@ -367,6 +385,9 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.CompletedAt,
+			&i.WorkflowRunID,
+			&i.JobName,
+			&i.Needs,
 		); err != nil {
 			return nil, err
 		}

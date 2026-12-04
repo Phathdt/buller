@@ -33,3 +33,43 @@ type CompletionEvent struct {
 	Type   string `json:"type"`
 	Status string `json:"status"`
 }
+
+// CreateRunResponse represents the response after creating a workflow run
+type CreateRunResponse struct {
+	RunID   int64        `json:"run_id"`
+	Jobs    []RunJobInfo `json:"jobs"`
+	Message string       `json:"message"`
+}
+
+// RunJobInfo contains basic info about a job in a workflow run
+type RunJobInfo struct {
+	ID      int64    `json:"id"`
+	JobName string   `json:"job_name"`
+	Status  string   `json:"status"`
+	Needs   []string `json:"needs"`
+}
+
+// WorkflowRunResponse represents the response for GET /api/runs/:id
+type WorkflowRunResponse struct {
+	ID        int64        `json:"id"`
+	Name      string       `json:"name"`
+	Status    string       `json:"status"`
+	CreatedAt string       `json:"created_at"`
+	Jobs      []RunJobInfo `json:"jobs"`
+}
+
+// RunLogEntry represents a single log entry from a run with job context
+type RunLogEntry struct {
+	JobID     int64  `json:"job_id"`
+	JobName   string `json:"job_name"`
+	Step      string `json:"step"`
+	Seq       int    `json:"seq"`
+	Timestamp string `json:"timestamp"`
+	Line      string `json:"line"`
+	Stream    string `json:"stream"`
+}
+
+// GetRunLogsResponse represents the response for GET /api/runs/:id/logs
+type GetRunLogsResponse struct {
+	Logs []RunLogEntry `json:"logs"`
+}

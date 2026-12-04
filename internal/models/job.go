@@ -8,10 +8,12 @@ import "time"
 type JobStatus string
 
 const (
+	JobStatusPending JobStatus = "pending"
 	JobStatusQueued  JobStatus = "queued"
 	JobStatusRunning JobStatus = "running"
 	JobStatusSuccess JobStatus = "success"
 	JobStatusFailure JobStatus = "failure"
+	JobStatusSkipped JobStatus = "skipped"
 )
 
 // Job represents a job in the queue
@@ -35,6 +37,9 @@ type Job struct {
 	CreatedAt      time.Time         `json:"created_at"`
 	StartedAt      *time.Time        `json:"started_at,omitempty"`
 	CompletedAt    *time.Time        `json:"completed_at,omitempty"`
+	WorkflowRunID  *int64            `json:"workflow_run_id,omitempty"`
+	JobName        *string           `json:"job_name,omitempty"`
+	Needs          []string          `json:"needs,omitempty"`
 }
 
 // CreateJobRequest represents the request to create a job
@@ -48,6 +53,9 @@ type CreateJobRequest struct {
 	Priority       int               `json:"priority"`
 	MaxAttempts    int               `json:"max_attempts"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
+	WorkflowRunID  *int64            `json:"workflow_run_id,omitempty"`
+	JobName        *string           `json:"job_name,omitempty"`
+	Needs          []string          `json:"needs,omitempty"`
 }
 
 // JobLog represents a single log line from a job step
