@@ -1,0 +1,6 @@
+name: simple
+jobs:
+  build:
+    steps:
+      - name: Build
+        run: echo "backward-compat-ok"

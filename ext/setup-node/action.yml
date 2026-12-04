@@ -28,8 +28,8 @@ runs:
 
         WANT="${INPUT_NODE_VERSION:-}"
         if [ -n "$WANT" ]; then
-          WANT_MAJOR=$(echo "$WANT" | cut -d.)
-          ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d.)
+          WANT_MAJOR=$(echo "$WANT" | cut -d. -f1)
+          ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d. -f1)
           if [ "$WANT_MAJOR" = "$ACTUAL_MAJOR" ]; then
             echo "Node.js $ACTUAL_MAJOR matches requested $WANT_MAJOR ✓"
           else
