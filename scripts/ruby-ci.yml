@@ -1,0 +1,55 @@
+name: ruby-ci
+
+jobs:
+  build:
+    container: ruby:3.3-alpine
+    env:
+      GEM_HOME: /workspace/.gems
+      PATH: /workspace/.gems/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - name: Print Ruby version
+        run: ruby --version && gem --version
+
+      - name: Echo hello
+        run: |
+          echo "=== Ruby CI Pipeline ==="
+          echo "Starting build at $(date)"
+
+      - name: Create Ruby app
+        run: |
+          mkdir -p /workspace/ruby-app
+          cd /workspace/ruby-app
+          printf '%s\n' \
+            'def greet(name)' \
+            '  "Hello, #{name} from Buller CI!"' \
+            'end' \
+            '' \
+            'if __FILE__ == $PROGRAM_NAME' \
+            '  puts greet("World")' \
+            '  puts "Ruby build succeeded."' \
+            'end' > app.rb
+          printf '%s\n' \
+            'require_relative "app"' \
+            'result = greet("Test")' \
+            'raise "greet failed" unless result == "Hello, Test from Buller CI!"' \
+            'puts "All tests passed!"' > test.rb
+          echo "--- app.rb ---"
+          cat app.rb
+
+      - name: Run tests
+        run: |
+          cd /workspace/ruby-app
+          ruby test.rb
+
+      - name: Run app
+        run: |
+          cd /workspace/ruby-app
+          ruby app.rb
+
+      - name: Install a gem and use it
+        run: |
+          gem install json --no-document 2>&1 | tail -2
+          ruby -e 'require "json"; puts JSON.generate({status: "ok", runner: "buller-ci"})'
+
+      - name: Echo done
+        run: echo "=== Ruby Pipeline complete ==="
