@@ -8,6 +8,7 @@ import (
 	"github.com/phathdt/buller/internal/api"
 	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/database"
+	"github.com/phathdt/buller/internal/scheduler"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -46,6 +47,11 @@ func main() {
 
 	// Create API server
 	server := api.New(db, logger)
+
+	// Start DAG scheduler
+	sched := scheduler.NewScheduler(db, logger)
+	sched.Start(ctx)
+	defer sched.Stop()
 
 	// Start server
 	if err := server.Start(cfg.Port); err != nil {

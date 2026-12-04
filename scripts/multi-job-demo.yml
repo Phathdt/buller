@@ -1,0 +1,25 @@
+name: multi-job-demo
+jobs:
+  build:
+    container: golang:1.23-alpine
+    steps:
+      - name: Build
+        run: echo "=== build job ===" && sleep 1 && echo "build done"
+  test:
+    needs: [build]
+    container: golang:1.23-alpine
+    steps:
+      - name: Test
+        run: echo "=== test job ===" && sleep 1 && echo "tests passed"
+  lint:
+    needs: [build]
+    container: golang:1.23-alpine
+    steps:
+      - name: Lint
+        run: echo "=== lint job ===" && sleep 1 && echo "lint passed"
+  deploy:
+    needs: [test, lint]
+    container: golang:1.23-alpine
+    steps:
+      - name: Deploy
+        run: echo "=== deploy job ===" && echo "deployed!"

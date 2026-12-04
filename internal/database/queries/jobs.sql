@@ -6,9 +6,12 @@ INSERT INTO jobs (
   env_vars,
   priority,
   max_attempts,
-  timeout_seconds
+  timeout_seconds,
+  workflow_run_id,
+  job_name,
+  needs
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 RETURNING *;
 

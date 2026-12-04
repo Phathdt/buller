@@ -57,6 +57,15 @@ func ToInternalJob(j sqlc.Job) (*models.Job, error) {
 		t := j.CompletedAt.Time
 		job.CompletedAt = &t
 	}
+	if j.WorkflowRunID != nil {
+		job.WorkflowRunID = j.WorkflowRunID
+	}
+	if j.JobName != nil {
+		job.JobName = j.JobName
+	}
+	if j.Needs != nil {
+		job.Needs = j.Needs
+	}
 
 	return job, nil
 }
@@ -94,6 +103,10 @@ func ToSqlcCreateJobParams(req models.CreateJobRequest) (sqlc.CreateJobParams, e
 	if labels == nil {
 		labels = []string{}
 	}
+	needs := req.Needs
+	if needs == nil {
+		needs = []string{}
+	}
 
 	return sqlc.CreateJobParams{
 		Name:           req.Name,
@@ -103,6 +116,9 @@ func ToSqlcCreateJobParams(req models.CreateJobRequest) (sqlc.CreateJobParams, e
 		Priority:       int32(req.Priority),
 		MaxAttempts:    maxAttempts,
 		TimeoutSeconds: timeoutSeconds,
+		WorkflowRunID:  req.WorkflowRunID,
+		JobName:        req.JobName,
+		Needs:          needs,
 	}, nil
 }
 

@@ -30,6 +30,12 @@ type Job struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	StartedAt   pgtype.Timestamptz `json:"started_at"`
 	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+	// Links job to parent workflow run for DAG execution
+	WorkflowRunID *int64 `json:"workflow_run_id"`
+	// Job name from workflow YAML (key in jobs map)
+	JobName *string `json:"job_name"`
+	// Array of job names this job depends on
+	Needs []string `json:"needs"`
 }
 
 // Per-step logs for each job execution
@@ -60,4 +66,15 @@ type StepOutput struct {
 	Key       string             `json:"key"`
 	Value     string             `json:"value"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Workflow run instances with multi-job DAG execution tracking
+type WorkflowRun struct {
+	ID           int64              `json:"id"`
+	Name         string             `json:"name"`
+	WorkflowYaml string             `json:"workflow_yaml"`
+	Status       string             `json:"status"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt  pgtype.Timestamptz `json:"completed_at"`
 }

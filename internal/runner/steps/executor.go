@@ -66,8 +66,10 @@ func (e *Executor) SetDockerActionStep(d *DockerActionStep) {
 }
 
 // ExecuteSteps runs all steps in a workflow job sequentially, then drains the
-// post-step queue in reverse order.
-func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, workflow *models.Workflow) error {
+// post-step queue in reverse order. jobName selects which job in the workflow
+// to execute; pass "" or a name that doesn't exist to fall back to the first job
+// (backward compat for single-job workflows).
+func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string, jobEnvVars map[string]string, workflow *models.Workflow, jobName string) error {
 	// Start periodic log flusher.
 	e.logStreamer.StartFlusher(ctx)
 	defer e.logStreamer.Stop()
@@ -87,16 +89,30 @@ func (e *Executor) ExecuteSteps(ctx context.Context, jobID int64, workDir string
 		},
 	}
 
-	// Execute first job (single-job workflows for now).
-	for jobName, workflowJob := range workflow.Jobs {
-		e.logger.Info().Int64("job_id", jobID).Str("job", jobName).Int("steps", len(workflowJob.Steps)).Msg("executing job")
-
-		if err := e.executeChildSteps(ctx, jobID, workDir, jobEnvVars, workflowJob.Steps, evalCtx, 0); err != nil {
-			return err
+	// Select the correct job by name; fall back to first entry for single-job workflows.
+	var selectedName string
+	var selectedJob *models.WorkflowJob
+	if jobName != "" {
+		if wfJob, ok := workflow.Jobs[jobName]; ok {
+			selectedName = jobName
+			selectedJob = &wfJob
 		}
+	}
+	if selectedJob == nil {
+		for name, wfJob := range workflow.Jobs {
+			wfJobCopy := wfJob
+			selectedName = name
+			selectedJob = &wfJobCopy
+			break
+		}
+	}
+	if selectedJob == nil {
+		return fmt.Errorf("no jobs found in workflow")
+	}
 
-		// POC: only execute first job.
-		break
+	e.logger.Info().Int64("job_id", jobID).Str("job", selectedName).Int("steps", len(selectedJob.Steps)).Msg("executing job")
+	if err := e.executeChildSteps(ctx, jobID, workDir, jobEnvVars, selectedJob.Steps, evalCtx, 0); err != nil {
+		return err
 	}
 
 	// Drain post-queue in reverse order using a fresh context so a cancelled

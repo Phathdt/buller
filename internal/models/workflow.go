@@ -15,6 +15,7 @@ type WorkflowJob struct {
 	Container      string                       `yaml:"container"`
 	Env            map[string]string            `yaml:"env"`
 	If             string                       `yaml:"if"`
+	Needs           []string                     `yaml:"needs"`
 	Steps          []Step                       `yaml:"steps"`
 	Outputs        map[string]string            `yaml:"outputs"`
 	TimeoutMinutes int                          `yaml:"timeout-minutes"`
