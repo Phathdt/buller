@@ -20,14 +20,21 @@ jobs:
       - name: Setup Node
         uses: ./ext/setup-node
         with:
-          node-version: "20"
+          node-version: "22"
+
+      - name: Setup Claude Code
+        uses: ./ext/setup-claude
+        with:
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          base-url: ${{ secrets.ANTHROPIC_BASE_URL }}
 
       - name: Build
         run: |
           cd /workspace
           go build -o /tmp/buller-runner ./cmd/runner
           echo "Build successful"
-          /tmp/buller-runner --version 2>/dev/null || echo "(no --version flag)"
 
-      - name: Verify Node
-        run: node --version
+      - name: AI code review (non-blocking)
+        run: |
+          claude -p "Briefly summarize what this Go project does based on the README and cmd/runner/main.go" \
+            --output-format text || echo "Claude Code step skipped (no API key)"

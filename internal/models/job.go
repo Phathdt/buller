@@ -25,6 +25,7 @@ type Job struct {
 	WorkflowYAML   string            `json:"workflow_yaml"`
 	Labels         []string          `json:"labels"`
 	EnvVars        map[string]string `json:"env_vars"`
+	Secrets        map[string]string `json:"secrets,omitempty"`
 	Status         JobStatus         `json:"status"`
 	Attempt        int               `json:"attempt"`
 	MaxAttempts    int               `json:"max_attempts"`
@@ -50,6 +51,7 @@ type CreateJobRequest struct {
 	WorkflowYAML   string            `json:"workflow_yaml" binding:"required"`
 	Labels         []string          `json:"labels"`
 	EnvVars        map[string]string `json:"env_vars"`
+	Secrets        map[string]string `json:"secrets,omitempty"`
 	Priority       int               `json:"priority"`
 	MaxAttempts    int               `json:"max_attempts"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
