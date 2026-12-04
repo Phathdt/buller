@@ -155,3 +155,26 @@ func ToInternalStepOutput(s sqlc.StepOutput) models.StepOutput {
 		Value:  s.Value,
 	}
 }
+
+// ToInternalArtifact converts sqlc.Artifact to models.Artifact
+func ToInternalArtifact(a sqlc.Artifact) models.Artifact {
+	artifact := models.Artifact{
+		ID:        a.ID,
+		JobID:     a.JobID,
+		Name:      a.Name,
+		S3Key:     a.S3Key,
+		SizeBytes: a.SizeBytes,
+		CreatedAt: pgTimestampToTime(a.CreatedAt),
+	}
+
+	// Handle nullable fields
+	if a.WorkflowRunID != nil {
+		artifact.WorkflowRunID = a.WorkflowRunID
+	}
+	if a.ExpiresAt.Valid {
+		t := a.ExpiresAt.Time
+		artifact.ExpiresAt = &t
+	}
+
+	return artifact
+}

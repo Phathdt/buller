@@ -1,0 +1,38 @@
+name: Download Artifact
+description: Download an artifact uploaded by a prior job in the same workflow run
+
+inputs:
+  name:
+    description: Artifact name to download
+    required: true
+  path:
+    description: Destination path (default current directory)
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Download artifact
+      shell: sh
+      run: |
+        set -e
+
+        DOWNLOAD_DIR="$GITHUB_WORKSPACE/.buller-downloads/$INPUT_NAME"
+
+        # Check if artifact was pre-staged by runner
+        if [ ! -d "$DOWNLOAD_DIR" ]; then
+          echo "::error::Artifact '$INPUT_NAME' not found. It may not have been uploaded by a prior job in this workflow run."
+          exit 1
+        fi
+
+        # Copy from staging area to target path
+        TARGET_PATH="$GITHUB_WORKSPACE/$INPUT_PATH"
+        mkdir -p "$(dirname "$TARGET_PATH")"
+
+        # Copy contents of staging dir to target
+        cp -r "$DOWNLOAD_DIR"/* "$TARGET_PATH"/
+
+        echo "::notice::Artifact '$INPUT_NAME' downloaded to $INPUT_PATH"
+        echo "Files:"
+        ls -lh "$TARGET_PATH"

@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// Build artifacts stored in S3 with retention policy
+type Artifact struct {
+	ID            int64  `json:"id"`
+	JobID         int64  `json:"job_id"`
+	WorkflowRunID *int64 `json:"workflow_run_id"`
+	Name          string `json:"name"`
+	// S3 object key for artifact storage
+	S3Key     string             `json:"s3_key"`
+	SizeBytes int64              `json:"size_bytes"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	// Artifact expiration time for retention cleanup
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}
+
 // Job queue with state management and lease-based claiming
 type Job struct {
 	ID           int64    `json:"id"`

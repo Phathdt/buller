@@ -8,30 +8,51 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/oaswrap/spec/adapter/fiberv3openapi"
 	"github.com/oaswrap/spec/option"
+	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/database"
+	"github.com/phathdt/buller/internal/models"
+	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
 )
 
 // Server represents the HTTP API server
 type Server struct {
-	app    *fiber.App
-	router fiberv3openapi.Generator
-	db     *database.DB
-	logger zerolog.Logger
+	app             *fiber.App
+	router          fiberv3openapi.Generator
+	db              *database.DB
+	logger          zerolog.Logger
+	artifactStorage storage.ArtifactBackend
 }
 
 // New creates a new API server
-func New(db *database.DB, logger zerolog.Logger) *Server {
+func New(db *database.DB, logger zerolog.Logger, cfg *config.Config) (*Server, error) {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // No timeout for SSE streams
 		IdleTimeout:  60 * time.Second,
 	})
 
+	// Initialize S3 backend for artifacts
+	var artifactStorage storage.ArtifactBackend
+	if cfg != nil && cfg.ArtifactBucket != "" {
+		s3Backend, err := storage.NewS3Backend(storage.S3Config{
+			Bucket:    cfg.ArtifactBucket,
+			Region:    cfg.ArtifactS3Region,
+			Endpoint:  cfg.ArtifactS3Endpoint,
+			AccessKey: cfg.ArtifactAccessKeyID,
+			SecretKey: cfg.ArtifactSecretAccessKey,
+		}, logger)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create S3 backend: %w", err)
+		}
+		artifactStorage = s3Backend
+	}
+
 	s := &Server{
-		app:    app,
-		db:     db,
-		logger: logger,
+		app:             app,
+		db:              db,
+		logger:          logger,
+		artifactStorage: artifactStorage,
 	}
 
 	// Add middleware
@@ -40,7 +61,7 @@ func New(db *database.DB, logger zerolog.Logger) *Server {
 	// Register routes with OpenAPI
 	s.registerRoutes()
 
-	return s
+	return s, nil
 }
 
 // setupMiddleware configures middleware
@@ -107,6 +128,11 @@ func (s *Server) registerRoutes() {
 	// Runners
 	s.registerRunnerRoutes(api)
 
+	// Artifacts
+	if s.artifactStorage != nil {
+		s.registerArtifactRoutes(api)
+	}
+
 	// Health check
 	s.app.Get("/health", func(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{
@@ -136,6 +162,31 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// registerArtifactRoutes registers artifact-related endpoints
+func (s *Server) registerArtifactRoutes(api fiberv3openapi.Router) {
+	api.Get("/jobs/:id/artifacts", s.ListJobArtifacts).With(
+		option.Tags("Artifacts"),
+		option.OperationID("listJobArtifacts"),
+		option.Summary("List all artifacts for a job"),
+		option.Response(fiber.StatusOK, new(models.ListArtifactsResponse)),
+		option.Response(fiber.StatusBadRequest, new(models.ErrorResponse)),
+		option.Response(fiber.StatusInternalServerError, new(models.ErrorResponse)),
+	)
+
+	api.Get("/jobs/:id/artifacts/:name", s.DownloadJobArtifact).With(
+		option.Tags("Artifacts"),
+		option.OperationID("downloadJobArtifact"),
+		option.Summary("Download a specific artifact"),
+		option.Description("Returns a 302 redirect to presigned S3 URL or streams the artifact directly"),
+		option.Response(fiber.StatusFound, "Redirect to presigned S3 URL"),
+		option.Response(fiber.StatusOK, "Artifact stream"),
+		option.Response(fiber.StatusBadRequest, new(models.ErrorResponse)),
+		option.Response(fiber.StatusNotFound, new(models.ErrorResponse)),
+		option.Response(fiber.StatusGone, new(models.ErrorResponse)),
+		option.Response(fiber.StatusInternalServerError, new(models.ErrorResponse)),
+	)
 }
 
 // ExportOpenAPI exports the OpenAPI specification to a file

@@ -1,0 +1,52 @@
+name: Upload Artifact
+description: Upload a build artifact that can be downloaded by other jobs in the same workflow run
+
+inputs:
+  name:
+    description: Artifact name (alphanumeric, dash, underscore only)
+    required: true
+  path:
+    description: Path to file or directory to upload
+    required: true
+  retention-days:
+    description: Days to retain artifact before automatic deletion (default 90)
+    required: false
+    default: "90"
+
+runs:
+  using: composite
+  steps:
+    - name: Upload artifact
+      shell: sh
+      run: |
+        set -e
+
+        # Validate name (alphanumeric, dash, underscore only)
+        if ! echo "$INPUT_NAME" | grep -Eq '^[a-zA-Z0-9_-]+$'; then
+          echo "::error::Artifact name must contain only alphanumeric characters, dashes, and underscores: $INPUT_NAME"
+          exit 1
+        fi
+
+        # Validate path exists
+        if [ ! -e "$INPUT_PATH" ]; then
+          echo "::error::Path does not exist: $INPUT_PATH"
+          exit 1
+        fi
+
+        # Create marker directory
+        ARTIFACT_DIR="$GITHUB_WORKSPACE/.buller-artifacts/$INPUT_NAME"
+        mkdir -p "$ARTIFACT_DIR"
+
+        # Copy path into artifact dir
+        # Preserve structure: if dir, copy contents; if file, copy file
+        if [ -d "$INPUT_PATH" ]; then
+          # Copy directory contents
+          cp -r "$INPUT_PATH" "$ARTIFACT_DIR/"
+        else
+          # Copy single file
+          cp "$INPUT_PATH" "$ARTIFACT_DIR/"
+        fi
+
+        echo "::notice::Artifact '$INPUT_NAME' staged for upload"
+        echo "Path: $INPUT_PATH"
+        echo "Size: $(du -sh "$ARTIFACT_DIR" | cut -f1)"

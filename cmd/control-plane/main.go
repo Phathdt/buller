@@ -46,7 +46,10 @@ func main() {
 	logger.Info().Msg("Database connected")
 
 	// Create API server
-	server := api.New(db, logger)
+	server, err := api.New(db, logger, cfg)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to create API server")
+	}
 
 	// Start DAG scheduler
 	sched := scheduler.NewScheduler(db, logger)
@@ -71,8 +74,14 @@ func exportOpenAPI() error {
 	// Create minimal DB connection (not used for export)
 	db := &database.DB{}
 
+	// Load config for artifact storage initialization
+	cfg := config.Load()
+
 	// Create API server to register routes
-	server := api.New(db, logger)
+	server, err := api.New(db, logger, cfg)
+	if err != nil {
+		return fmt.Errorf("create API server: %w", err)
+	}
 
 	// Export OpenAPI spec
 	if err := server.ExportOpenAPI(output); err != nil {

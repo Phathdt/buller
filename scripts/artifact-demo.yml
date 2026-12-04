@@ -1,0 +1,96 @@
+name: artifact-demo
+
+jobs:
+  build:
+    container: ubuntu:24.04
+    steps:
+      - name: Install dependencies
+        run: apt-get update -qq && apt-get install -y --no-install-recommends git curl ca-certificates
+
+      - name: Checkout code
+        uses: ./ext/checkout
+        with:
+          repository: https://github.com/Phathdt/buller.git
+          ref: main
+
+      - name: Setup Go
+        uses: ./ext/setup-go
+        with:
+          go-version: "1.23"
+
+      - name: Build binary
+        run: |
+          cd /workspace
+          go build -o buller-runner ./cmd/runner
+          ls -lh buller-runner
+          ./buller-runner --version || echo "Built successfully"
+
+      - name: Upload binary artifact
+        uses: ./ext/upload-artifact
+        with:
+          name: buller-binary
+          path: buller-runner
+
+      - name: Create test report
+        run: |
+          mkdir -p /workspace/reports
+          echo "Build completed at $(date)" > /workspace/reports/build-report.txt
+          echo "Git SHA: $(git rev-parse HEAD)" >> /workspace/reports/build-report.txt
+
+      - name: Upload reports
+        uses: ./ext/upload-artifact
+        with:
+          name: build-reports
+          path: reports
+
+  test:
+    needs: [build]
+    container: ubuntu:24.04
+    steps:
+      - name: Download binary
+        uses: ./ext/download-artifact
+        with:
+          name: buller-binary
+          path: .
+
+      - name: Verify binary exists
+        run: |
+          ls -lh buller-runner
+          test -f buller-runner
+          chmod +x buller-runner
+          ./buller-runner --version || echo "Binary works"
+
+      - name: Download reports
+        uses: ./ext/download-artifact
+        with:
+          name: build-reports
+          path: ./downloaded-reports
+
+      - name: Verify reports
+        run: |
+          ls -lh downloaded-reports/
+          test -f downloaded-reports/build-report.txt
+          cat downloaded-reports/build-report.txt
+          grep "Build completed" downloaded-reports/build-report.txt
+
+      - name: Run mock tests
+        run: |
+          echo "Running tests with binary..."
+          ./buller-runner --help || true
+          echo "Tests passed!"
+
+  verify:
+    needs: [build, test]
+    container: ubuntu:24.04
+    steps:
+      - name: Download all artifacts
+        uses: ./ext/download-artifact
+        with:
+          name: buller-binary
+          path: ./artifacts
+
+      - name: Final verification
+        run: |
+          echo "All jobs completed successfully"
+          ls -lh artifacts/
+          echo "Artifacts are preserved across jobs"

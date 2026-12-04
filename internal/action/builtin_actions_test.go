@@ -122,3 +122,84 @@ func TestParseActionYAML_SetupClaude(t *testing.T) {
 		t.Error("missing output 'claude-version'")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// ext/upload-artifact
+// ---------------------------------------------------------------------------
+
+func TestParseActionYAML_UploadArtifact(t *testing.T) {
+	dir := filepath.Join(repoRoot(t), "ext", "upload-artifact")
+	action, err := ParseActionYAML(dir)
+	if err != nil {
+		t.Fatalf("ParseActionYAML(upload-artifact): %v", err)
+	}
+
+	if action.Name != "Upload Artifact" {
+		t.Errorf("Name = %q, want %q", action.Name, "Upload Artifact")
+	}
+
+	if len(action.Inputs) != 3 {
+		t.Errorf("len(Inputs) = %d, want 3", len(action.Inputs))
+	}
+
+	nameInput, ok := action.Inputs["name"]
+	if !ok || !nameInput.Required {
+		t.Error("'name' input should be required")
+	}
+
+	pathInput, ok := action.Inputs["path"]
+	if !ok || !pathInput.Required {
+		t.Error("'path' input should be required")
+	}
+
+	retentionInput, ok := action.Inputs["retention-days"]
+	if !ok || retentionInput.Default != "90" {
+		t.Error("'retention-days' should have default '90'")
+	}
+
+	if action.Runs.Using != "composite" {
+		t.Errorf("Runs.Using = %q, want 'composite'", action.Runs.Using)
+	}
+
+	if len(action.Runs.Steps) != 1 {
+		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// ext/download-artifact
+// ---------------------------------------------------------------------------
+
+func TestParseActionYAML_DownloadArtifact(t *testing.T) {
+	dir := filepath.Join(repoRoot(t), "ext", "download-artifact")
+	action, err := ParseActionYAML(dir)
+	if err != nil {
+		t.Fatalf("ParseActionYAML(download-artifact): %v", err)
+	}
+
+	if action.Name != "Download Artifact" {
+		t.Errorf("Name = %q, want %q", action.Name, "Download Artifact")
+	}
+
+	if len(action.Inputs) != 2 {
+		t.Errorf("len(Inputs) = %d, want 2", len(action.Inputs))
+	}
+
+	nameInput, ok := action.Inputs["name"]
+	if !ok || !nameInput.Required {
+		t.Error("'name' input should be required")
+	}
+
+	pathInput, ok := action.Inputs["path"]
+	if !ok || pathInput.Default != "." {
+		t.Error("'path' input should have default '.'")
+	}
+
+	if action.Runs.Using != "composite" {
+		t.Errorf("Runs.Using = %q, want 'composite'", action.Runs.Using)
+	}
+
+	if len(action.Runs.Steps) != 1 {
+		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	}
+}

@@ -2,6 +2,16 @@ package docker
 
 import "github.com/phathdt/buller/internal/action"
 
+// ArtifactConfig holds S3-compatible artifact storage configuration
+type ArtifactConfig struct {
+	Bucket            string
+	S3Region          string
+	S3Endpoint        string
+	AccessKeyID       string
+	SecretAccessKey   string
+	RetentionDays     int
+}
+
 // DockerConfig holds configuration for Docker backend
 type DockerConfig struct {
 	Image       string  // Container base image (default: ubuntu:22.04)
@@ -17,6 +27,9 @@ type DockerConfig struct {
 	// ExtDir is the host path to the built-in extensions directory (ext/).
 	// If non-empty, it will be symlinked into each job's workspace for local action resolution.
 	ExtDir string
+
+	// ArtifactConfig holds S3 storage configuration. If nil, artifact collection is disabled.
+	ArtifactConfig *ArtifactConfig
 }
 
 // DefaultDockerConfig returns default Docker backend configuration
