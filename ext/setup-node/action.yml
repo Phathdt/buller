@@ -1,38 +1,63 @@
 name: Setup Node
-description: Verify Node.js is available in the container
+description: Install Node.js if missing, or verify version if already present
 inputs:
   node-version:
-    description: Expected Node.js version (e.g. "20"). Warns if container version differs.
+    description: Expected Node.js major version (e.g. "20"). Warns if container version differs.
     required: false
     default: ""
 outputs:
   node-version:
-    description: Actual Node.js version found
+    description: Actual Node.js version found or installed
     value: ${{ steps.check.outputs.node-version }}
 runs:
   using: composite
   steps:
     - id: check
-      name: Check Node.js version
+      name: Check or install Node.js
       shell: sh
       run: |
         set -e
-        if ! command -v node >/dev/null 2>&1; then
-          echo "::error::setup-node: 'node' binary not found. Use a node:* container image."
+
+        if command -v node >/dev/null 2>&1; then
+          ACTUAL=$(node --version | sed 's/v//')
+          WANT="${INPUT_NODE_VERSION:-}"
+          if [ -n "$WANT" ]; then
+            WANT_MAJOR=$(echo "$WANT" | cut -d. -f1)
+            ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d. -f1)
+            if [ "$WANT_MAJOR" = "$ACTUAL_MAJOR" ]; then
+              echo "Node.js $ACTUAL already available ✓"
+            else
+              echo "::warning::setup-node: requested node $WANT but container has node $ACTUAL"
+            fi
+          else
+            echo "Node.js $ACTUAL already available ✓"
+          fi
+          echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # Node.js is not present — install it
+        if command -v apk >/dev/null 2>&1; then
+          echo "Installing Node.js via apk..."
+          apk add --no-cache nodejs npm
+        elif command -v apt-get >/dev/null 2>&1; then
+          echo "Installing Node.js via apt-get..."
+          apt-get update -qq && apt-get install -y --no-install-recommends nodejs npm
+        else
+          echo "::error::setup-node: cannot install Node.js: no supported package manager found (apk/apt-get)"
           exit 1
         fi
 
         ACTUAL=$(node --version | sed 's/v//')
-        echo "Found Node.js $ACTUAL"
-        echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+        echo "Installed Node.js $ACTUAL ✓"
 
         WANT="${INPUT_NODE_VERSION:-}"
         if [ -n "$WANT" ]; then
           WANT_MAJOR=$(echo "$WANT" | cut -d. -f1)
           ACTUAL_MAJOR=$(echo "$ACTUAL" | cut -d. -f1)
-          if [ "$WANT_MAJOR" = "$ACTUAL_MAJOR" ]; then
-            echo "Node.js $ACTUAL_MAJOR matches requested $WANT_MAJOR ✓"
-          else
-            echo "::warning::setup-node: requested node $WANT but container has node $ACTUAL"
+          if [ "$WANT_MAJOR" != "$ACTUAL_MAJOR" ]; then
+            echo "::warning::setup-node: requested node $WANT but installed node $ACTUAL"
           fi
         fi
+
+        echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"

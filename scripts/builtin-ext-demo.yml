@@ -1,10 +1,10 @@
 name: builtin-ext-demo
 jobs:
   build:
-    container: golang:1.23-alpine
+    container: ubuntu:22.04
     steps:
-      - name: Install git
-        run: apk add --no-cache git
+      - name: Install dependencies
+        run: apt-get update -qq && apt-get install -y --no-install-recommends git curl ca-certificates
 
       - name: Checkout code
         uses: ./ext/checkout
@@ -17,9 +17,17 @@ jobs:
         with:
           go-version: "1.23"
 
+      - name: Setup Node
+        uses: ./ext/setup-node
+        with:
+          node-version: "20"
+
       - name: Build
         run: |
           cd /workspace
           go build -o /tmp/buller-runner ./cmd/runner
           echo "Build successful"
           /tmp/buller-runner --version 2>/dev/null || echo "(no --version flag)"
+
+      - name: Verify Node
+        run: node --version
