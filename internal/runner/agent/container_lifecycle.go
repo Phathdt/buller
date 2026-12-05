@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -186,9 +187,27 @@ func (c *ContainerLifecycle) Monitor(ctx context.Context) (<-chan Event, <-chan 
 					// Check for structured event: EVENT: {...}
 					if strings.HasPrefix(line, "EVENT: ") {
 						eventJSON := strings.TrimPrefix(line, "EVENT: ")
-						// TODO: Parse JSON and send to eventCh
-						c.logger.Debug().Str("event", eventJSON).Msg("received structured event")
-						// For now, just log
+
+						// Parse JSON event
+						var event Event
+						if err := json.Unmarshal([]byte(eventJSON), &event); err != nil {
+							c.logger.Warn().
+								Err(err).
+								Str("event_json", eventJSON).
+								Msg("failed to parse event JSON")
+							continue
+						}
+
+						// Send to event channel
+						select {
+						case eventCh <- event:
+							c.logger.Debug().
+								Str("type", event.Type).
+								Interface("data", event.Data).
+								Msg("event sent to channel")
+						case <-ctx.Done():
+							return
+						}
 					}
 
 					// Log all output

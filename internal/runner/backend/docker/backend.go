@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/client"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/masking"
 	"github.com/phathdt/buller/internal/models"
+	"github.com/phathdt/buller/internal/runner/agent"
 	"github.com/phathdt/buller/internal/runner/steps"
-	// "github.com/phathdt/buller/internal/storage" // TODO: uncomment when ArtifactCollector implemented
+	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
 )
 
@@ -85,6 +87,11 @@ func NewDockerBackend(db *database.DB, cfg DockerConfig, logger zerolog.Logger) 
 // Execute runs a complete workflow job in a Docker container
 func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *models.Workflow) error {
 	b.logger.Info().Int64("job_id", job.ID).Msg("executing job in Docker container")
+
+	// Check if this is an agent job (uses ./ext/claude-interact)
+	if isAgentJob(workflow, job) {
+		return b.executeAgentJob(ctx, job, workflow)
+	}
 
 	// Step 1: Create workspace directory on host
 	workspaceDir := fmt.Sprintf("/tmp/buller/jobs/%d", job.ID)
@@ -356,5 +363,168 @@ func (b *DockerBackend) Close() error {
 	if b.client != nil {
 		return b.client.Close()
 	}
+	return nil
+}
+
+// isAgentJob checks if the workflow uses claude-interact extension
+func isAgentJob(workflow *models.Workflow, job *models.Job) bool {
+	// Find the correct job
+	var selectedJob *models.WorkflowJob
+	if job.JobName != nil && *job.JobName != "" {
+		if wfJob, ok := workflow.Jobs[*job.JobName]; ok {
+			selectedJob = &wfJob
+		}
+	}
+	if selectedJob == nil {
+		for _, wfJob := range workflow.Jobs {
+			wfJobCopy := wfJob
+			selectedJob = &wfJobCopy
+			break
+		}
+	}
+
+	if selectedJob == nil {
+		return false
+	}
+
+	// Check if any step uses ./ext/claude-interact
+	for _, step := range selectedJob.Steps {
+		if step.Uses == "./ext/claude-interact" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// executeAgentJob runs a job with agent service integration
+func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job, workflow *models.Workflow) error {
+	b.logger.Info().Int64("job_id", job.ID).Msg("executing agent job with claude-interact")
+
+	// Create workspace directory
+	workspaceDir := fmt.Sprintf("/tmp/buller/jobs/%d", job.ID)
+	if err := os.MkdirAll(workspaceDir, 0755); err != nil {
+		return fmt.Errorf("create workspace: %w", err)
+	}
+	defer os.RemoveAll(workspaceDir)
+
+	// Find an available port for agent service
+	port := 8080 // TODO: Make this dynamic to avoid conflicts
+
+	// Initialize S3 backend for artifacts (if configured)
+	var s3Backend storage.ArtifactBackend
+	if b.config.ArtifactConfig != nil {
+		var err error
+		s3Backend, err = storage.NewS3Backend(storage.S3Config{
+			Bucket:    b.config.ArtifactConfig.Bucket,
+			Region:    b.config.ArtifactConfig.S3Region,
+			Endpoint:  b.config.ArtifactConfig.S3Endpoint,
+			AccessKey: b.config.ArtifactConfig.AccessKeyID,
+			SecretKey: b.config.ArtifactConfig.SecretAccessKey,
+		}, b.logger)
+		if err != nil {
+			return fmt.Errorf("create S3 backend: %w", err)
+		}
+	}
+
+	// Step 1: Create container lifecycle manager
+	lifecycle := agent.NewContainerLifecycle(job.ID, workspaceDir, port, b.client, b.logger)
+
+	// Step 2: Start container with agent service
+	image := b.config.Image
+	if err := lifecycle.Start(ctx, image, b.config.ExtDir); err != nil {
+		return fmt.Errorf("start container: %w", err)
+	}
+	defer lifecycle.Stop(ctx)
+
+	// Step 3: Create agent HTTP client
+	agentClient := agent.NewAgentClient(
+		fmt.Sprintf("http://localhost:%d", port),
+		5*time.Minute, // Request timeout
+		b.logger,
+	)
+
+	// Step 4: Wait for agent service to be ready
+	if err := agentClient.WaitForReady(ctx, 60*time.Second); err != nil {
+		return fmt.Errorf("agent service not ready: %w", err)
+	}
+
+	b.logger.Info().Msg("agent service is ready")
+
+	// Step 5: Create event handler for artifacts
+	var eventHandler *agent.EventHandler
+	if s3Backend != nil {
+		retentionDays := 30
+		if b.config.ArtifactConfig != nil {
+			retentionDays = b.config.ArtifactConfig.RetentionDays
+		}
+
+		// Get workflow_run_id (handle nullable pointer)
+		workflowRunID := int64(0)
+		if job.WorkflowRunID != nil {
+			workflowRunID = *job.WorkflowRunID
+		}
+
+		eventHandler = agent.NewEventHandler(
+			b.db,
+			s3Backend,
+			job.ID,
+			workflowRunID,
+			workspaceDir,
+			retentionDays,
+			b.logger,
+		)
+	}
+
+	// Step 6: Monitor container events in background
+	events, errCh, err := lifecycle.Monitor(ctx)
+	if err != nil {
+		return fmt.Errorf("monitor container: %w", err)
+	}
+
+	// Process events in background
+	go func() {
+		for {
+			select {
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				// Parse and handle event
+				if eventHandler != nil {
+					eventJSON := fmt.Sprintf(`{"type":"%s","path":"%s"}`, event.Type, event.Data["path"])
+					if err := eventHandler.HandleEvent(ctx, eventJSON); err != nil {
+						b.logger.Error().Err(err).Msg("failed to handle event")
+					}
+				}
+			case err, ok := <-errCh:
+				if ok && err != nil {
+					b.logger.Error().Err(err).Msg("container monitoring error")
+				}
+				return
+			}
+		}
+	}()
+
+	// Step 7: Start idle monitor
+	idleMonitor := agent.NewIdleMonitor(
+		b.db,
+		job.ID,
+		15*time.Minute, // 15 minutes idle timeout
+		lifecycle,
+		b.logger,
+	)
+	go idleMonitor.Start(ctx)
+	defer idleMonitor.Stop()
+
+	// Step 8: Send initial message to agent (if provided in job)
+	// For now, we'll just wait. In production, this would handle message queue
+	b.logger.Info().Msg("agent job running, waiting for messages...")
+
+	// TODO: Implement message queue handling
+	// For now, just keep the container running until context is cancelled
+	<-ctx.Done()
+
+	b.logger.Info().Msg("agent job execution complete")
 	return nil
 }
