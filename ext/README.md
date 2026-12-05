@@ -70,6 +70,43 @@ steps:
 
 ---
 
+### ext/claude-interact
+
+Chạy Claude agent service (TypeScript) ngay trong job container. Service dùng `@anthropic-ai/claude-agent-sdk` (built-in harness và tools như Claude Code CLI), tự persist conversation và resume session qua `session_id`. Action build source tại `ext/claude-interact/src/typescript`, start server ở background và export `AGENT_PID`, `AGENT_PORT`, `AGENT_URL`, `AGENT_MODE` vào `$GITHUB_ENV`.
+
+**Inputs:**
+- `mode` — `interactive` hoặc `autonomous` (required)
+- `language` — `typescript` (mặc định: `typescript`)
+- `api-key` — Anthropic API key (optional, fallback về env)
+- `base-url` — Custom API base URL (optional, fallback về env)
+- `model` — Model id (mặc định: `claude-opus-5-5`)
+- `port` — Port server lắng nghe (mặc định: `8080`)
+
+**Example:**
+```yaml
+steps:
+  - uses: ./ext/setup-node
+    with:
+      node-version: "22"
+
+  - uses: ./ext/claude-interact
+    with:
+      mode: interactive
+      api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  - name: Ask Claude
+    run: |
+      curl -sS -X POST "$AGENT_URL/message" \
+        -H 'content-type: application/json' \
+        -d '{"message":"Phân tích README và tạo plans/PRD.md"}'
+```
+
+Server log và event `EVENT: {...}` nằm trong `$GITHUB_WORKSPACE/.claude-interact.log`.
+
+**Requirements:** Node.js + npm. Action tự chạy `npm ci` và `npm run build` trước khi start server.
+
+---
+
 ## How It Works
 
 1. User viết `uses: ./ext/<name>` trong workflow YAML

@@ -1,429 +1,113 @@
-name: Claude Interactive Session
-description: Start interactive conversation with Claude Agent SDK for code analysis and planning
+name: Claude Interact
+description: Run the Claude Agent SDK service in this container
 inputs:
   mode:
-    description: Interaction mode - "interactive" or "autonomous"
-    required: false
-    default: "interactive"
-  initial-message:
-    description: Initial message/task for Claude
+    description: "interactive or autonomous"
     required: true
-  sdk:
-    description: SDK to use - "go" or "typescript" (auto-detect if not specified)
+  language:
+    description: "go or typescript"
+    required: false
+    default: "typescript"
+  api-key:
+    description: Anthropic API key (ANTHROPIC_API_KEY). Pass via secrets.
     required: false
     default: ""
-  output-dir:
-    description: Directory to save outputs (PRD, ADR, PLAN)
+  base-url:
+    description: Custom Anthropic API base URL (ANTHROPIC_BASE_URL). For proxies or alternative endpoints.
     required: false
-    default: "plans"
-  max-iterations:
-    description: Maximum tool execution iterations
+    default: ""
+  model:
+    description: Claude model id
     required: false
-    default: "10"
-outputs:
-  conversation-id:
-    description: Conversation session ID for resuming
-    value: ${{ steps.interact.outputs.conversation-id }}
-  output-files:
-    description: Generated output files (comma-separated)
-    value: ${{ steps.interact.outputs.output-files }}
+    default: "claude-opus-5-5"
+  port:
+    description: Port the agent server listens on
+    required: false
+    default: "8080"
 runs:
   using: composite
   steps:
-    - id: detect-sdk
-      name: Detect SDK
-      shell: sh
-      run: |
-        SDK="${INPUT_SDK:-}"
-
-        if [ -z "$SDK" ]; then
-          if [ -f "go.mod" ]; then
-            SDK="go"
-          elif [ -f "package.json" ]; then
-            SDK="typescript"
-          else
-            echo "::error::Cannot detect SDK. Please specify sdk input."
-            exit 1
-          fi
-        fi
-
-        echo "sdk=$SDK" >> "$GITHUB_OUTPUT"
-        echo "Detected SDK: $SDK"
-
-    - id: interact
-      name: Run Claude Interactive Session
+    - name: Build and run TypeScript agent
       shell: sh
       run: |
         set -e
 
-        SDK="${{ steps.detect-sdk.outputs.sdk }}"
-        MODE="${INPUT_MODE:-interactive}"
-        MESSAGE="${INPUT_INITIAL_MESSAGE}"
-        OUTPUT_DIR="${INPUT_OUTPUT_DIR:-plans}"
-        MAX_ITER="${INPUT_MAX_ITERATIONS:-10}"
+        MODE="${INPUT_MODE:-}"
+        LANGUAGE="${INPUT_LANGUAGE:-typescript}"
+        case "$MODE" in
+          interactive|autonomous) : ;;
+          *)
+            echo "::error::claude-interact: mode must be 'interactive' or 'autonomous' (got '$MODE')"
+            exit 1
+            ;;
+        esac
 
-        # Create output directory
-        mkdir -p "$OUTPUT_DIR"
-
-        # Generate unique conversation ID
-        CONV_ID="conv_$(date +%s)_$$"
-        echo "conversation-id=$CONV_ID" >> "$GITHUB_OUTPUT"
-
-        echo "Starting Claude $MODE session with $SDK SDK..."
-        echo "Output directory: $OUTPUT_DIR"
-        echo "Conversation ID: $CONV_ID"
-
-        if [ "$SDK" = "go" ]; then
-          # Create Go script for interaction
-          cat > /tmp/claude_interact.go <<'EOF'
-package main
-
-import (
-	"bufio"
-	"context"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
-)
-
-func main() {
-	apiKey := os.Getenv("ANTHROPIC_API_KEY")
-	if apiKey == "" {
-		fmt.Println("::error::ANTHROPIC_API_KEY not set")
-		os.Exit(1)
-	}
-
-	mode := os.Getenv("MODE")
-	message := os.Getenv("MESSAGE")
-	outputDir := os.Getenv("OUTPUT_DIR")
-
-	client := anthropic.NewClient(option.WithAPIKey(apiKey))
-	ctx := context.Background()
-
-	// Define tools
-	tools := []anthropic.BetaTool{
-		{
-			Name:        "read_file",
-			Description: "Read content from a file",
-			InputSchema: anthropic.InputSchema{
-				Type: "object",
-				Properties: map[string]anthropic.InputSchemaProperty{
-					"path": {Type: "string", Description: "File path to read"},
-				},
-				Required: []string{"path"},
-			},
-		},
-		{
-			Name:        "write_file",
-			Description: "Write content to a file",
-			InputSchema: anthropic.InputSchema{
-				Type: "object",
-				Properties: map[string]anthropic.InputSchemaProperty{
-					"path":    {Type: "string", Description: "File path to write"},
-					"content": {Type: "string", Description: "Content to write"},
-				},
-				Required: []string{"path", "content"},
-			},
-		},
-		{
-			Name:        "list_files",
-			Description: "List files in directory",
-			InputSchema: anthropic.InputSchema{
-				Type: "object",
-				Properties: map[string]anthropic.InputSchemaProperty{
-					"path": {Type: "string", Description: "Directory path"},
-				},
-				Required: []string{"path"},
-			},
-		},
-	}
-
-	// Tool execution handler
-	toolHandler := func(toolName string, toolInput map[string]interface{}) (interface{}, error) {
-		switch toolName {
-		case "read_file":
-			path := toolInput["path"].(string)
-			content, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			return string(content), nil
-
-		case "write_file":
-			path := toolInput["path"].(string)
-			content := toolInput["content"].(string)
-
-			// Ensure directory exists
-			dir := filepath.Dir(path)
-			os.MkdirAll(dir, 0755)
-
-			err := os.WriteFile(path, []byte(content), 0644)
-			if err != nil {
-				return nil, err
-			}
-			fmt.Printf("✓ File written: %s\n", path)
-			return fmt.Sprintf("Successfully wrote to %s", path), nil
-
-		case "list_files":
-			path := toolInput["path"].(string)
-			entries, err := os.ReadDir(path)
-			if err != nil {
-				return nil, err
-			}
-			var files []string
-			for _, entry := range entries {
-				files = append(files, entry.Name())
-			}
-			return strings.Join(files, "\n"), nil
-
-		default:
-			return nil, fmt.Errorf("unknown tool: %s", toolName)
-		}
-	}
-
-	messages := []anthropic.BetaMessageParam{
-		anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(message)),
-	}
-
-	if mode == "interactive" {
-		fmt.Println("Interactive mode: Type your messages (empty line to finish)")
-		fmt.Println("---")
-
-		scanner := bufio.NewScanner(os.Stdin)
-
-		for {
-			// Run agent with current messages
-			runner := client.Beta.Messages.NewToolRunner(
-				tools,
-				anthropic.BetaToolRunnerParams{
-					BetaMessageNewParams: anthropic.BetaMessageNewParams{
-						Model:     anthropic.ModelClaudeOpus5_5,
-						MaxTokens: 4096,
-						Messages:  messages,
-					},
-					MaxIterations: 10,
-					ToolHandler:   toolHandler,
-				},
-			)
-
-			result, err := runner.RunToCompletion(ctx)
-			if err != nil {
-				fmt.Printf("::error::Agent error: %v\n", err)
-				os.Exit(1)
-			}
-
-			// Print response
-			for _, content := range result.Content {
-				if text, ok := content.AsText(); ok {
-					fmt.Printf("\nClaude: %s\n", text.Text)
-				}
-			}
-
-			// Add assistant response to history
-			messages = append(messages, anthropic.NewBetaAssistantMessage(result.Content...))
-
-			// Check if running in CI (non-interactive)
-			if os.Getenv("CI") != "" {
-				break
-			}
-
-			// Get next user input
-			fmt.Print("\nYou: ")
-			if !scanner.Scan() {
-				break
-			}
-			userInput := strings.TrimSpace(scanner.Text())
-			if userInput == "" {
-				break
-			}
-
-			messages = append(messages, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(userInput)))
-		}
-
-	} else {
-		// Autonomous mode
-		fmt.Println("Autonomous mode: Running task to completion")
-
-		runner := client.Beta.Messages.NewToolRunner(
-			tools,
-			anthropic.BetaToolRunnerParams{
-				BetaMessageNewParams: anthropic.BetaMessageNewParams{
-					Model:     anthropic.ModelClaudeOpus5_5,
-					MaxTokens: 8192,
-					Messages:  messages,
-				},
-				MaxIterations: 20,
-				ToolHandler:   toolHandler,
-			},
-		)
-
-		result, err := runner.RunToCompletion(ctx)
-		if err != nil {
-			fmt.Printf("::error::Agent error: %v\n", err)
-			os.Exit(1)
-		}
-
-		// Print final response
-		for _, content := range result.Content {
-			if text, ok := content.AsText(); ok {
-				fmt.Printf("\n%s\n", text.Text)
-			}
-		}
-	}
-
-	// List generated files in output directory
-	entries, _ := os.ReadDir(outputDir)
-	var outputFiles []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			outputFiles = append(outputFiles, filepath.Join(outputDir, entry.Name()))
-		}
-	}
-
-	if len(outputFiles) > 0 {
-		fmt.Printf("\n✓ Generated files:\n")
-		for _, f := range outputFiles {
-			fmt.Printf("  - %s\n", f)
-		}
-	}
-
-	fmt.Println("\n✓ Claude interaction complete")
-}
-EOF
-
-          # Run Go script
-          MODE="$MODE" MESSAGE="$MESSAGE" OUTPUT_DIR="$OUTPUT_DIR" \
-            go run /tmp/claude_interact.go
-
-        elif [ "$SDK" = "typescript" ]; then
-          # Create TypeScript script for interaction
-          cat > /tmp/claude_interact.ts <<'EOF'
-import Anthropic from '@anthropic-ai/sdk';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as readline from 'readline';
-
-const apiKey = process.env.ANTHROPIC_API_KEY;
-if (!apiKey) {
-  console.error('::error::ANTHROPIC_API_KEY not set');
-  process.exit(1);
-}
-
-const mode = process.env.MODE || 'autonomous';
-const message = process.env.MESSAGE || '';
-const outputDir = process.env.OUTPUT_DIR || 'plans';
-
-const client = new Anthropic({ apiKey });
-
-// Define tools
-const tools: Anthropic.Tool[] = [
-  {
-    name: 'read_file',
-    description: 'Read content from a file',
-    input_schema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path to read' },
-      },
-      required: ['path'],
-    },
-  },
-  {
-    name: 'write_file',
-    description: 'Write content to a file',
-    input_schema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path to write' },
-        content: { type: 'string', description: 'Content to write' },
-      },
-      required: ['path', 'content'],
-    },
-  },
-];
-
-// Tool execution handler
-function executeTool(toolName: string, toolInput: any): any {
-  switch (toolName) {
-    case 'read_file':
-      return fs.readFileSync(toolInput.path, 'utf-8');
-
-    case 'write_file':
-      fs.mkdirSync(path.dirname(toolInput.path), { recursive: true });
-      fs.writeFileSync(toolInput.path, toolInput.content);
-      console.log(`✓ File written: ${toolInput.path}`);
-      return `Successfully wrote to ${toolInput.path}`;
-
-    default:
-      throw new Error(`Unknown tool: ${toolName}`);
-  }
-}
-
-async function main() {
-  const messages: Anthropic.MessageParam[] = [
-    { role: 'user', content: message },
-  ];
-
-  if (mode === 'interactive') {
-    console.log('Interactive mode: Type your messages (Ctrl+D to finish)');
-    console.log('---');
-
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    });
-
-    // Initial run
-    const runner = await client.beta.messages.toolRunner({
-      model: 'claude-opus-5-5',
-      max_tokens: 4096,
-      tools,
-      messages,
-    });
-
-    console.log(`\nClaude: ${runner.content[0].text}`);
-
-    // Interactive loop (simplified for CI)
-    if (!process.env.CI) {
-      rl.question('\nYou: ', async (input) => {
-        if (input.trim()) {
-          messages.push({ role: 'user', content: input });
-          // Continue conversation...
-        }
-        rl.close();
-      });
-    }
-
-  } else {
-    // Autonomous mode
-    console.log('Autonomous mode: Running task to completion');
-
-    const runner = await client.beta.messages.toolRunner({
-      model: 'claude-opus-5-5',
-      max_tokens: 8192,
-      tools,
-      messages,
-    });
-
-    console.log(`\n${runner.content[0].text}\n`);
-  }
-
-  console.log('\n✓ Claude interaction complete');
-}
-
-main();
-EOF
-
-          # Run TypeScript with tsx
-          npm install -g tsx
-          MODE="$MODE" MESSAGE="$MESSAGE" OUTPUT_DIR="$OUTPUT_DIR" \
-            tsx /tmp/claude_interact.ts
+        if [ "$LANGUAGE" != "typescript" ] && [ "$LANGUAGE" != "ts" ]; then
+          echo "::error::claude-interact: language '$LANGUAGE' is not available in this implementation; use language: typescript"
+          exit 1
         fi
 
-        # Find generated files
-        OUTPUT_FILES=$(find "$OUTPUT_DIR" -type f -name "*.md" | tr '\n' ',' | sed 's/,$//')
-        echo "output-files=$OUTPUT_FILES" >> "$GITHUB_OUTPUT"
+        ROOT="${GITHUB_WORKSPACE:-/workspace}"
+        ACTION_DIR="${GITHUB_ACTION_PATH:-${ROOT}/ext/claude-interact}"
+        SOURCE_DIR="${ACTION_DIR}/src/typescript"
+        PORT="${INPUT_PORT:-8080}"
+        URL="http://127.0.0.1:${PORT}"
+        LOG_FILE="${ROOT}/.claude-interact.log"
+
+        if [ ! -d "$SOURCE_DIR" ]; then
+          echo "::error::claude-interact: TypeScript source not found at $SOURCE_DIR"
+          exit 1
+        fi
+        command -v node >/dev/null 2>&1 || {
+          echo "::error::claude-interact: Node.js is required. Add ./ext/setup-node before this step."
+          exit 1
+        }
+        command -v npm >/dev/null 2>&1 || {
+          echo "::error::claude-interact: npm is required. Add ./ext/setup-node before this step."
+          exit 1
+        }
+
+        cd "$SOURCE_DIR"
+        [ -d node_modules ] || npm ci --no-audit --no-fund
+        npm run build
+
+        export PORT
+        export WORKSPACE_DIR="$ROOT"
+        export CLAUDE_MODEL="${INPUT_MODEL:-claude-opus-5-5}"
+        if [ -n "${INPUT_API_KEY:-}" ]; then
+          export ANTHROPIC_API_KEY="$INPUT_API_KEY"
+        fi
+        if [ -n "${INPUT_BASE_URL:-}" ]; then
+          export ANTHROPIC_BASE_URL="$INPUT_BASE_URL"
+        fi
+
+        # One server per job: reuse it if a previous step already started one.
+        if curl -fsS "$URL/health" >/dev/null 2>&1; then
+          echo "Agent service already running at $URL ✓"
+        else
+          nohup node dist/server.js >"$LOG_FILE" 2>&1 &
+          echo $! > "/tmp/claude-interact-${PORT}.pid"
+
+          i=0
+          while [ "$i" -lt 50 ]; do
+            if curl -fsS "$URL/health" >/dev/null 2>&1; then
+              break
+            fi
+            i=$((i + 1))
+            sleep 0.2
+          done
+
+          if ! curl -fsS "$URL/health" >/dev/null 2>&1; then
+            echo "::error::claude-interact: agent service failed to start"
+            tail -n 40 "$LOG_FILE" 2>/dev/null || true
+            exit 1
+          fi
+          echo "Agent service ready at $URL ✓"
+        fi
+
+        {
+          echo "AGENT_MODE=$MODE"
+          echo "AGENT_PORT=$PORT"
+          echo "AGENT_URL=$URL"
+          echo "AGENT_PID=$(cat "/tmp/claude-interact-${PORT}.pid" 2>/dev/null || echo "")"
+        } >> "$GITHUB_ENV"
