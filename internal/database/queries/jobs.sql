@@ -108,3 +108,8 @@ SELECT * FROM job_logs
 WHERE job_id = $1
   AND timestamp > $2
 ORDER BY timestamp, step, seq;
+
+-- name: UpdateJobActivity :exec
+UPDATE jobs
+SET last_activity_at = now()
+WHERE id = $1;

@@ -52,6 +52,10 @@ type Job struct {
 	Needs []string `json:"needs"`
 	// Job secrets stored as JSONB map (plaintext, encryption deferred to future work)
 	Secrets []byte `json:"secrets"`
+	// Claude Agent SDK session ID for conversation resume
+	AgentSessionID *string `json:"agent_session_id"`
+	// Last message activity timestamp for idle monitoring
+	LastActivityAt pgtype.Timestamp `json:"last_activity_at"`
 }
 
 // Per-step logs for each job execution

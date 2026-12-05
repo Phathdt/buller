@@ -1,0 +1,98 @@
+name: Setup Claude Agent SDK
+description: Install Claude Agent SDK (Go or TypeScript) for building agent workflows
+inputs:
+  sdk:
+    description: SDK to install - "go" or "typescript"
+    required: true
+    default: "go"
+  version:
+    description: SDK version to install
+    required: false
+    default: "latest"
+  api-key:
+    description: Anthropic API key (pass via secrets)
+    required: false
+    default: ""
+outputs:
+  sdk-version:
+    description: Installed SDK version
+    value: ${{ steps.install.outputs.sdk-version }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      name: Install Claude Agent SDK
+      shell: sh
+      run: |
+        set -e
+
+        SDK="${INPUT_SDK:-go}"
+        VERSION="${INPUT_VERSION:-latest}"
+
+        if [ "$SDK" = "go" ]; then
+          echo "Installing Go SDK..."
+
+          # Check if Go is available
+          if ! command -v go >/dev/null 2>&1; then
+            echo "::error::Go is required. Add ./ext/setup-go before this step."
+            exit 1
+          fi
+
+          # Initialize go.mod if not exists
+          if [ ! -f "go.mod" ]; then
+            go mod init agent-workspace
+          fi
+
+          # Install anthropic-sdk-go
+          if [ "$VERSION" = "latest" ]; then
+            go get github.com/anthropics/anthropic-sdk-go/v2@latest
+          else
+            go get github.com/anthropics/anthropic-sdk-go/v2@${VERSION}
+          fi
+
+          # Verify installation
+          INSTALLED=$(go list -m github.com/anthropics/anthropic-sdk-go/v2 2>/dev/null || echo "unknown")
+          echo "Go SDK installed: $INSTALLED"
+          echo "sdk-version=$INSTALLED" >> "$GITHUB_OUTPUT"
+
+        elif [ "$SDK" = "typescript" ]; then
+          echo "Installing TypeScript SDK..."
+
+          # Check if Node.js is available
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::Node.js is required. Add ./ext/setup-node before this step."
+            exit 1
+          fi
+
+          # Initialize package.json if not exists
+          if [ ! -f "package.json" ]; then
+            npm init -y
+          fi
+
+          # Install @anthropic-ai/sdk
+          if [ "$VERSION" = "latest" ]; then
+            npm install @anthropic-ai/sdk
+          else
+            npm install @anthropic-ai/sdk@${VERSION}
+          fi
+
+          # Verify installation
+          INSTALLED=$(node -e "console.log(require('@anthropic-ai/sdk/package.json').version)" 2>/dev/null || echo "unknown")
+          echo "TypeScript SDK installed: $INSTALLED"
+          echo "sdk-version=$INSTALLED" >> "$GITHUB_OUTPUT"
+
+        else
+          echo "::error::Invalid SDK type: $SDK. Must be 'go' or 'typescript'."
+          exit 1
+        fi
+
+        # Configure API key via GITHUB_ENV
+        API_KEY="${INPUT_API_KEY:-}"
+        if [ -n "$API_KEY" ]; then
+          echo "ANTHROPIC_API_KEY=$API_KEY" >> "$GITHUB_ENV"
+          echo "API key configured ✓"
+        else
+          echo "::warning::No API key provided. Set via secrets or environment."
+        fi
+
+        echo "Claude Agent SDK setup complete ✓"
