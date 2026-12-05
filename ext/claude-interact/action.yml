@@ -1,0 +1,113 @@
+name: Claude Interact
+description: Run the Claude Agent SDK service in this container
+inputs:
+  mode:
+    description: "interactive or autonomous"
+    required: true
+  language:
+    description: "go or typescript"
+    required: false
+    default: "typescript"
+  api-key:
+    description: Anthropic API key (ANTHROPIC_API_KEY). Pass via secrets.
+    required: false
+    default: ""
+  base-url:
+    description: Custom Anthropic API base URL (ANTHROPIC_BASE_URL). For proxies or alternative endpoints.
+    required: false
+    default: ""
+  model:
+    description: Claude model id
+    required: false
+    default: "claude-opus-5-5"
+  port:
+    description: Port the agent server listens on
+    required: false
+    default: "8080"
+runs:
+  using: composite
+  steps:
+    - name: Build and run TypeScript agent
+      shell: sh
+      run: |
+        set -e
+
+        MODE="${INPUT_MODE:-}"
+        LANGUAGE="${INPUT_LANGUAGE:-typescript}"
+        case "$MODE" in
+          interactive|autonomous) : ;;
+          *)
+            echo "::error::claude-interact: mode must be 'interactive' or 'autonomous' (got '$MODE')"
+            exit 1
+            ;;
+        esac
+
+        if [ "$LANGUAGE" != "typescript" ] && [ "$LANGUAGE" != "ts" ]; then
+          echo "::error::claude-interact: language '$LANGUAGE' is not available in this implementation; use language: typescript"
+          exit 1
+        fi
+
+        ROOT="${GITHUB_WORKSPACE:-/workspace}"
+        ACTION_DIR="${GITHUB_ACTION_PATH:-${ROOT}/ext/claude-interact}"
+        SOURCE_DIR="${ACTION_DIR}/src/typescript"
+        PORT="${INPUT_PORT:-8080}"
+        URL="http://127.0.0.1:${PORT}"
+        LOG_FILE="${ROOT}/.claude-interact.log"
+
+        if [ ! -d "$SOURCE_DIR" ]; then
+          echo "::error::claude-interact: TypeScript source not found at $SOURCE_DIR"
+          exit 1
+        fi
+        command -v node >/dev/null 2>&1 || {
+          echo "::error::claude-interact: Node.js is required. Add ./ext/setup-node before this step."
+          exit 1
+        }
+        command -v npm >/dev/null 2>&1 || {
+          echo "::error::claude-interact: npm is required. Add ./ext/setup-node before this step."
+          exit 1
+        }
+
+        cd "$SOURCE_DIR"
+        [ -d node_modules ] || npm ci --no-audit --no-fund
+        npm run build
+
+        export PORT
+        export WORKSPACE_DIR="$ROOT"
+        export CLAUDE_MODEL="${INPUT_MODEL:-claude-opus-5-5}"
+        if [ -n "${INPUT_API_KEY:-}" ]; then
+          export ANTHROPIC_API_KEY="$INPUT_API_KEY"
+        fi
+        if [ -n "${INPUT_BASE_URL:-}" ]; then
+          export ANTHROPIC_BASE_URL="$INPUT_BASE_URL"
+        fi
+
+        # One server per job: reuse it if a previous step already started one.
+        if curl -fsS "$URL/health" >/dev/null 2>&1; then
+          echo "Agent service already running at $URL ✓"
+        else
+          nohup node dist/server.js >"$LOG_FILE" 2>&1 &
+          echo $! > "/tmp/claude-interact-${PORT}.pid"
+
+          i=0
+          while [ "$i" -lt 50 ]; do
+            if curl -fsS "$URL/health" >/dev/null 2>&1; then
+              break
+            fi
+            i=$((i + 1))
+            sleep 0.2
+          done
+
+          if ! curl -fsS "$URL/health" >/dev/null 2>&1; then
+            echo "::error::claude-interact: agent service failed to start"
+            tail -n 40 "$LOG_FILE" 2>/dev/null || true
+            exit 1
+          fi
+          echo "Agent service ready at $URL ✓"
+        fi
+
+        {
+          echo "AGENT_MODE=$MODE"
+          echo "AGENT_PORT=$PORT"
+          echo "AGENT_URL=$URL"
+          echo "AGENT_PID=$(cat "/tmp/claude-interact-${PORT}.pid" 2>/dev/null || echo "")"
+        } >> "$GITHUB_ENV"

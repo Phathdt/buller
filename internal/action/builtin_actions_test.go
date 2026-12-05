@@ -203,3 +203,33 @@ func TestParseActionYAML_DownloadArtifact(t *testing.T) {
 		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
 	}
 }
+
+
+// ---------------------------------------------------------------------------
+// ext/claude-interact
+// ---------------------------------------------------------------------------
+
+func TestParseActionYAML_ClaudeInteract(t *testing.T) {
+	dir := filepath.Join(repoRoot(t), "ext", "claude-interact")
+	action, err := ParseActionYAML(dir)
+	if err != nil {
+		t.Fatalf("ParseActionYAML(claude-interact): %v", err)
+	}
+
+	if action.Runs.Using != "composite" {
+		t.Errorf("Runs.Using = %q, want 'composite'", action.Runs.Using)
+	}
+	if len(action.Runs.Steps) != 1 {
+		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	}
+
+	for _, key := range []string{"mode", "language", "api-key", "base-url", "model", "port"} {
+		if _, ok := action.Inputs[key]; !ok {
+			t.Errorf("missing input %q", key)
+		}
+	}
+	mode, ok := action.Inputs["mode"]
+	if !ok || !mode.Required {
+		t.Error("'mode' input should be required")
+	}
+}
