@@ -70,6 +70,47 @@ steps:
 
 ---
 
+### ext/claude-interact
+
+Build source Go trong `src/go/` và chạy Claude Agent HTTP service như background
+process trong container hiện tại (không spawn container mới).
+
+**Inputs:**
+- `mode` — `"interactive"` hoặc `"autonomous"` (bắt buộc)
+- `language` — `"go"` (mặc định: `"go"`)
+
+**Env sau khi chạy:**
+- `AGENT_PID` — PID của background process
+- `AGENT_PORT` — Port HTTP (mặc định: `8080`)
+- `AGENT_MODE` — Mode đã truyền vào
+
+**Endpoints:**
+- `GET /health` → `{"status":"ok"}`
+- `POST /message` với body `{"message":"..."}` → `{"response":"..."}`
+
+**Example:**
+```yaml
+steps:
+  - uses: ./ext/setup-go
+    with:
+      go-version: "1.26"
+  - uses: ./ext/claude-interact
+    with:
+      mode: interactive
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  - run: curl -s http://127.0.0.1:$AGENT_PORT/health
+```
+
+Conversation state nằm in-memory trong process; một process phục vụ một
+conversation. Khi `write_file` chạy thành công, service in ra stdout dòng
+`EVENT: {"type":"file_created","path":"..."}` để worker bắt và upload artifact.
+
+**Requirements:** Go 1.25+ trong container (dùng `ext/setup-go` nếu chưa có) và
+`ANTHROPIC_API_KEY`.
+
+---
+
 ## How It Works
 
 1. User viết `uses: ./ext/<name>` trong workflow YAML

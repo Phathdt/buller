@@ -1,0 +1,61 @@
+name: Claude Interact
+description: Build and run the Claude Agent SDK HTTP service in this container
+inputs:
+  mode:
+    description: Interaction mode - "interactive" or "autonomous"
+    required: true
+  language:
+    description: Agent implementation language ("go")
+    required: false
+    default: "go"
+runs:
+  using: composite
+  steps:
+    - id: start
+      name: Build and run Go agent
+      shell: sh
+      run: |
+        set -e
+
+        LANGUAGE="${INPUT_LANGUAGE:-go}"
+        MODE="${INPUT_MODE:-interactive}"
+
+        if [ "$LANGUAGE" != "go" ]; then
+          echo "::error::claude-interact: only the Go implementation is available, got '$LANGUAGE'"
+          exit 1
+        fi
+
+        API_KEY="${ANTHROPIC_API_KEY:-}"
+        if [ -z "$API_KEY" ]; then
+          API_KEY="${{ secrets.ANTHROPIC_API_KEY }}"
+        fi
+        if [ -z "$API_KEY" ]; then
+          echo "::error::claude-interact: ANTHROPIC_API_KEY is required"
+          exit 1
+        fi
+
+        ACTION_PATH="${GITHUB_ACTION_PATH:-${GITHUB_WORKSPACE:-$PWD}/ext/claude-interact}"
+        SRC_DIR="$ACTION_PATH/src/go"
+        if [ ! -f "$SRC_DIR/go.mod" ]; then
+          echo "::error::claude-interact: Go sources not found at $SRC_DIR"
+          exit 1
+        fi
+
+        cd "$SRC_DIR"
+        go build -o /tmp/agent-binary ./cmd/agent
+
+        PORT="${AGENT_PORT:-8080}"
+        PID_FILE=/tmp/claude-agent.pid
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+          AGENT_PID=$(cat "$PID_FILE")
+          echo "Reusing running agent (pid $AGENT_PID)"
+        else
+          PORT="$PORT" ANTHROPIC_API_KEY="$API_KEY" /tmp/agent-binary &
+          AGENT_PID=$!
+          echo "$AGENT_PID" > "$PID_FILE"
+          echo "Started agent (pid $AGENT_PID) on port $PORT"
+        fi
+
+        echo "AGENT_PID=$AGENT_PID" >> "$GITHUB_ENV"
+        echo "AGENT_PORT=$PORT" >> "$GITHUB_ENV"
+        echo "AGENT_MODE=$MODE" >> "$GITHUB_ENV"

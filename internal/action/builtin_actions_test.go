@@ -124,6 +124,35 @@ func TestParseActionYAML_SetupClaude(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// ext/claude-interact
+// ---------------------------------------------------------------------------
+
+func TestParseActionYAML_ClaudeInteract(t *testing.T) {
+	dir := filepath.Join(repoRoot(t), "ext", "claude-interact")
+	action, err := ParseActionYAML(dir)
+	if err != nil {
+		t.Fatalf("ParseActionYAML(claude-interact): %v", err)
+	}
+
+	if action.Runs.Using != "composite" {
+		t.Errorf("runs.using: want composite, got %q", action.Runs.Using)
+	}
+	if len(action.Runs.Steps) != 1 {
+		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	}
+
+	if _, ok := action.Inputs["mode"]; !ok {
+		t.Error("missing input 'mode'")
+	}
+	language, ok := action.Inputs["language"]
+	if !ok {
+		t.Error("missing input 'language'")
+	} else if language.Default != "go" {
+		t.Errorf("language default = %q, want go", language.Default)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // ext/upload-artifact
 // ---------------------------------------------------------------------------
 

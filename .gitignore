@@ -1,1 +1,5 @@
 runner
+
+# Keep the agent tool package despite global tools* ignore rules
+!ext/claude-interact/src/go/internal/tools/
+!ext/claude-interact/src/go/internal/tools/**
