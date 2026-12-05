@@ -133,6 +133,9 @@ func (s *Server) registerRoutes() {
 		s.registerArtifactRoutes(api)
 	}
 
+	// Job approvals
+	s.registerApprovalRoutes(api)
+
 	// Health check
 	s.app.Get("/health", func(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{

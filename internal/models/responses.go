@@ -89,3 +89,28 @@ type ArtifactResponse struct {
 type ListArtifactsResponse struct {
 	Artifacts []ArtifactResponse `json:"artifacts"`
 }
+
+// ApproveJobResponse represents the response after approving a job
+type ApproveJobResponse struct {
+	Status  string `json:"status"`
+	JobID   int64  `json:"job_id"`
+	Message string `json:"message"`
+}
+
+// RejectJobRequest represents the request to reject a job
+type RejectJobRequest struct {
+	Reason string `json:"reason"`
+}
+
+// RejectJobResponse represents the response after rejecting a job
+type RejectJobResponse struct {
+	Status  string `json:"status"`
+	JobID   int64  `json:"job_id"`
+	Message string `json:"message"`
+}
+
+// ListJobsWaitingApprovalResponse represents the response for listing jobs waiting approval
+type ListJobsWaitingApprovalResponse struct {
+	Jobs  []Job `json:"jobs"`
+	Count int   `json:"count"`
+}
