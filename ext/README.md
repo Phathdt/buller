@@ -72,7 +72,7 @@ steps:
 
 ### ext/claude-interact
 
-Chạy Claude agent service (TypeScript) ngay trong job container. Action build source tại `ext/claude-interact/src/typescript`, start server ở background và export `AGENT_PID`, `AGENT_PORT`, `AGENT_URL`, `AGENT_MODE` vào `$GITHUB_ENV`.
+Chạy Claude agent service (TypeScript) ngay trong job container. Service dùng `@anthropic-ai/claude-agent-sdk` (built-in harness và tools như Claude Code CLI), tự persist conversation và resume session qua `session_id`. Action build source tại `ext/claude-interact/src/typescript`, start server ở background và export `AGENT_PID`, `AGENT_PORT`, `AGENT_URL`, `AGENT_MODE` vào `$GITHUB_ENV`.
 
 **Inputs:**
 - `mode` — `interactive` hoặc `autonomous` (required)

@@ -2,7 +2,8 @@
   "name": "claude-interact",
   "version": "0.1.0",
   "private": true,
-  "description": "Claude agent service backed by the Anthropic SDK tool runner",
+  "type": "module",
+  "description": "Claude agent service backed by the Claude Agent SDK",
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -11,7 +12,7 @@
     "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.17.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "express": "5.3.0"
   },
   "devDependencies": {

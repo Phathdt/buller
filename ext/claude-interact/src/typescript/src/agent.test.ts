@@ -1,116 +1,154 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type Anthropic from "@anthropic-ai/sdk";
-import { Agent, type AgentClient } from "./agent";
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Agent, AgentResultError, type QueryFn, type ToolEvent } from "./agent.js";
 
-function assistantReply(text: string): Anthropic.Beta.Messages.BetaMessage {
-  return {
-    id: `msg_${text}`,
-    type: "message",
-    role: "assistant",
-    model: "test-model",
-    content: [{ type: "text", text, citations: [] }],
-    stop_reason: "end_turn",
-    stop_sequence: null,
-    usage: { input_tokens: 1, output_tokens: 1 },
-  } as unknown as Anthropic.Beta.Messages.BetaMessage;
+interface Recorded {
+  prompt: string;
+  options: Options;
 }
 
-function fakeClient() {
-  const calls: Anthropic.Beta.Messages.BetaToolRunnerParams[] = [];
-  const client: AgentClient = {
-    beta: {
-      messages: {
-        toolRunner(params) {
-          calls.push(params);
-          return {
-            runUntilDone: async () => assistantReply(`reply ${calls.length}`),
-          };
+function assistantWrite(filePath: string, sessionId = "sess_1"): SDKMessage {
+  return {
+    type: "assistant",
+    message: {
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "test",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "Write",
+          input: { file_path: filePath, content: "# PRD" },
         },
-      },
+      ],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
     },
+    parent_tool_use_id: null,
+    uuid: "uuid_1",
+    session_id: sessionId,
+  } as unknown as SDKMessage;
+}
+
+function resultSuccess(text: string, sessionId = "sess_1"): SDKMessage {
+  return {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: text,
+    stop_reason: "end_turn",
+    num_turns: 1,
+    session_id: sessionId,
+  } as unknown as SDKMessage;
+}
+
+function resultError(subtype: string, errors: string[]): SDKMessage {
+  return {
+    type: "result",
+    subtype,
+    is_error: true,
+    errors,
+    stop_reason: null,
+    num_turns: 1,
+    session_id: "sess_1",
+  } as unknown as SDKMessage;
+}
+
+function fakeQuery(messages: SDKMessage[], calls: Recorded[]): QueryFn {
+  return async function* ({ prompt, options }) {
+    calls.push({ prompt, options });
+    for (const message of messages) {
+      yield message;
+    }
   };
-  return { client, calls };
 }
 
 describe("Agent", () => {
-  it("sends the user message and returns the assistant text", async () => {
-    const { client, calls } = fakeClient();
-    const agent = new Agent({ client, workspace: "/tmp/workspace" });
+  it("runs the Agent SDK query with workspace options and returns the result", async () => {
+    const calls: Recorded[] = [];
+    const events: ToolEvent[] = [];
+    const agent = new Agent({
+      workspace: "/tmp/ws",
+      queryFn: fakeQuery(
+        [assistantWrite("/tmp/ws/plans/PRD.md"), resultSuccess("done")],
+        calls,
+      ),
+      onEvent: (event) => events.push(event),
+    });
 
-    const result = await agent.handleMessage("hello");
+    const response = await agent.handleMessage("Create a PRD");
 
-    assert.equal(result.response, "reply 1");
-    assert.equal(result.stop_reason, "end_turn");
-    assert.deepEqual(result.tool_calls, []);
-    assert.deepEqual(calls[0].messages, [{ role: "user", content: "hello" }]);
-    assert.equal(calls[0].max_iterations, 10);
-    assert.equal(calls[0].model, "claude-opus-5-5");
-    assert.equal(calls[0].tools.length, 3);
+    assert.deepEqual(response, {
+      response: "done",
+      tool_calls: [
+        { name: "Write", input: { file_path: "/tmp/ws/plans/PRD.md", content: "# PRD" } },
+      ],
+      stop_reason: "end_turn",
+      session_id: "sess_1",
+    });
+    assert.deepEqual(events, [{ type: "file_created", path: "plans/PRD.md" }]);
+
+    assert.equal(calls[0].prompt, "Create a PRD");
+    assert.equal(calls[0].options.cwd, "/tmp/ws");
+    assert.equal(calls[0].options.model, "claude-opus-5-5");
+    assert.equal(calls[0].options.maxTurns, 10);
+    assert.equal(calls[0].options.permissionMode, "bypassPermissions");
+    assert.equal(calls[0].options.allowDangerouslySkipPermissions, true);
+    assert.equal(calls[0].options.resume, undefined);
   });
 
-  it("persists conversation state across calls", async () => {
-    const { client, calls } = fakeClient();
-    const agent = new Agent({ client, workspace: "/tmp/workspace" });
+  it("resumes the persisted session on later calls", async () => {
+    const calls: Recorded[] = [];
+    const agent = new Agent({
+      queryFn: fakeQuery([resultSuccess("one"), resultSuccess("two")], calls),
+    });
 
     await agent.handleMessage("first");
     const second = await agent.handleMessage("second");
 
-    assert.equal(second.response, "reply 2");
-    assert.deepEqual(calls[1].messages, [
-      { role: "user", content: "first" },
-      { role: "assistant", content: assistantReply("reply 1").content },
-      { role: "user", content: "second" },
-    ]);
-    assert.equal(agent.history.length, 4);
+    assert.equal(second.response, "two");
+    assert.equal(calls[1].options.resume, "sess_1");
+    assert.equal(agent.session, "sess_1");
   });
 
-  it("keeps the runner's full turn history, including tool exchanges", async () => {
-    const fullHistory = [
-      { role: "user", content: "first" },
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "toolu_1", name: "write_file", input: {} }],
-      },
-      {
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }],
-      },
-      { role: "assistant", content: [{ type: "text", text: "done" }] },
-    ] as unknown as Anthropic.Beta.Messages.BetaMessageParam[];
-
-    const client: AgentClient = {
-      beta: {
-        messages: {
-          toolRunner: () => ({
-            params: { messages: fullHistory },
-            runUntilDone: async () => assistantReply("done"),
-          }),
-        },
-      },
+  it("logs file_created events to stdout by default", async () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
     };
-    const agent = new Agent({ client });
+    try {
+      const agent = new Agent({
+        queryFn: fakeQuery([assistantWrite("plans/PRD.md"), resultSuccess("ok")], []),
+      });
+      await agent.handleMessage("write");
+    } finally {
+      console.log = original;
+    }
 
-    await agent.handleMessage("first");
-
-    assert.deepEqual(agent.history, fullHistory);
+    assert.deepEqual(lines, ['EVENT: {"type":"file_created","path":"plans/PRD.md"}']);
   });
 
-  it("does not commit a turn when the tool runner fails", async () => {
-    const client: AgentClient = {
-      beta: {
-        messages: {
-          toolRunner: () => ({
-            runUntilDone: async () => {
-              throw new Error("api down");
-            },
-          }),
-        },
-      },
-    };
-    const agent = new Agent({ client });
+  it("throws AgentResultError for an error result", async () => {
+    const agent = new Agent({
+      queryFn: fakeQuery([resultError("error_max_turns", ["maximum turns reached"])], []),
+    });
 
-    await assert.rejects(agent.handleMessage("hello"), /api down/);
-    assert.equal(agent.history.length, 0);
+    await assert.rejects(agent.handleMessage("loop"), (error: unknown) => {
+      assert.ok(error instanceof AgentResultError);
+      assert.equal(error.subtype, "error_max_turns");
+      assert.deepEqual(error.errors, ["maximum turns reached"]);
+      return true;
+    });
+  });
+
+  it("throws when the stream ends without a result message", async () => {
+    const agent = new Agent({ queryFn: fakeQuery([assistantWrite("a.txt")], []) });
+
+    await assert.rejects(agent.handleMessage("hi"), /without a result message/);
   });
 });

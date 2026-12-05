@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
-import { createApp, type MessageHandler } from "./server";
-import type { AgentResponse } from "./agent";
+import { createApp, type MessageHandler } from "./server.js";
+import type { AgentResponse } from "./agent.js";
 
 const reply: AgentResponse = {
   response: "hello from the agent",
-  tool_calls: [{ name: "write_file", input: { path: "a.txt", content: "x" } }],
+  tool_calls: [{ name: "Write", input: { file_path: "a.txt", content: "x" } }],
   stop_reason: "end_turn",
+  session_id: "sess_test",
 };
 
 const handler: MessageHandler = {
@@ -53,6 +54,7 @@ describe("HTTP server", () => {
       response: "hello from the agent: hi",
       tool_calls: reply.tool_calls,
       stop_reason: "end_turn",
+      session_id: "sess_test",
     });
   });
 

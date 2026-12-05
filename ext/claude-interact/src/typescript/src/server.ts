@@ -1,5 +1,12 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Express, type Request, type Response } from "express";
-import { Agent, DEFAULT_WORKSPACE, type AgentResponse } from "./agent";
+import {
+  Agent,
+  AgentResultError,
+  DEFAULT_WORKSPACE,
+  type AgentResponse,
+} from "./agent.js";
 
 export interface MessageHandler {
   handleMessage(message: string): Promise<AgentResponse>;
@@ -25,6 +32,14 @@ export function createApp(agent: MessageHandler): Express {
       res.json(result);
     } catch (error) {
       console.error("agent request failed:", error);
+      if (error instanceof AgentResultError) {
+        res.status(500).json({
+          error: error.message,
+          stop_reason: error.subtype,
+          session_id: error.sessionId ?? null,
+        });
+        return;
+      }
       res.status(500).json({
         error: error instanceof Error ? error.message : "agent request failed",
       });
@@ -47,6 +62,6 @@ function main(): void {
   });
 }
 
-if (require.main === module) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main();
 }
