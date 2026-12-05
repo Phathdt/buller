@@ -41,6 +41,9 @@ type Job struct {
 	WorkflowRunID  *int64            `json:"workflow_run_id,omitempty"`
 	JobName        *string           `json:"job_name,omitempty"`
 	Needs          []string          `json:"needs,omitempty"`
+	AgentSessionID *string           `json:"agent_session_id,omitempty"`
+	ContainerHost  *string           `json:"container_host,omitempty"`
+	ContainerPort  *int              `json:"container_port,omitempty"`
 }
 
 // CreateJobRequest represents the request to create a job

@@ -1,0 +1,13 @@
+name: Claude Agent Integration Test
+on:
+  workflow_dispatch:
+
+jobs:
+  interactive-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Use Claude Interact
+        uses: ./ext/claude-interact
+        with:
+          mode: interactive
+          initial_message: "Create a simple README.md file with project documentation"

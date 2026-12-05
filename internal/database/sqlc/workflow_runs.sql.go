@@ -74,7 +74,7 @@ func (q *Queries) GetActiveRuns(ctx context.Context) ([]WorkflowRun, error) {
 }
 
 const getPendingJobs = `-- name: GetPendingJobs :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port FROM jobs
 WHERE workflow_run_id = $1
   AND status = 'pending'
 ORDER BY id
@@ -111,6 +111,16 @@ func (q *Queries) GetPendingJobs(ctx context.Context, workflowRunID *int64) ([]J
 			&i.JobName,
 			&i.Needs,
 			&i.Secrets,
+			&i.AgentSessionID,
+			&i.LastActivityAt,
+			&i.Phase,
+			&i.PlanningArtifacts,
+			&i.ImplementationPrUrl,
+			&i.ApprovalRequired,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.ContainerHost,
+			&i.ContainerPort,
 		); err != nil {
 			return nil, err
 		}
@@ -143,7 +153,7 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id int64) (WorkflowRun, er
 }
 
 const listJobsByRunID = `-- name: ListJobsByRunID :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port FROM jobs
 WHERE workflow_run_id = $1
 ORDER BY id
 `
@@ -179,6 +189,16 @@ func (q *Queries) ListJobsByRunID(ctx context.Context, workflowRunID *int64) ([]
 			&i.JobName,
 			&i.Needs,
 			&i.Secrets,
+			&i.AgentSessionID,
+			&i.LastActivityAt,
+			&i.Phase,
+			&i.PlanningArtifacts,
+			&i.ImplementationPrUrl,
+			&i.ApprovalRequired,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.ContainerHost,
+			&i.ContainerPort,
 		); err != nil {
 			return nil, err
 		}

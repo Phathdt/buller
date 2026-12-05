@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/phathdt/buller/internal/action"
+	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/database/sqlc"
 	"github.com/phathdt/buller/internal/expr"
 	"github.com/phathdt/buller/internal/models"
@@ -234,6 +236,15 @@ func (e *Executor) executeChildSteps(
 
 		// Collect any outputs the run script wrote to $GITHUB_OUTPUT.
 		e.collectGitHubOutput(stepCtx)
+
+		// Check for approval signal in step outputs
+		if needsApproval, approvalErr := e.checkAndHandleApproval(ctx, jobID, stepCtx); needsApproval {
+			if approvalErr != nil {
+				return approvalErr
+			}
+			// Approval was handled successfully, continue to next step
+			e.logger.Info().Int64("job_id", jobID).Str("step", stepName).Msg("job resumed after approval")
+		}
 
 		// Collect env vars written to $GITHUB_ENV and merge into jobEnvVars so
 		// subsequent steps in this loop see them. Because jobEnvVars is a map,
@@ -587,3 +598,89 @@ func copyStringMap(m map[string]string) map[string]string {
 	}
 	return out
 }
+
+// checkAndHandleApproval checks if the step output contains an approval signal.
+// If approval is required, it updates the job status and waits for approval via polling.
+// Returns (needsApproval, error).
+func (e *Executor) checkAndHandleApproval(ctx context.Context, jobID int64, stepCtx *StepContext) (bool, error) {
+	// Check if APPROVAL_REQUIRED is set in step outputs
+	approvalRequired := stepCtx.Outputs["APPROVAL_REQUIRED"]
+	if approvalRequired != "true" {
+		return false, nil
+	}
+
+	e.logger.Info().Int64("job_id", jobID).Str("step", stepCtx.StepName).Msg("approval required, waiting for approval")
+
+	// Get DB from log streamer
+	db := e.logStreamer.DB()
+	if db == nil {
+		return true, fmt.Errorf("cannot handle approval: database not available")
+	}
+
+	// Update job status to waiting_approval
+	approvalReq := true
+	if err := db.Queries.UpdateJobApprovalStatus(ctx, sqlc.UpdateJobApprovalStatusParams{
+		ID:               jobID,
+		Status:           "waiting_approval",
+		ApprovalRequired: &approvalReq,
+	}); err != nil {
+		return true, fmt.Errorf("failed to update job approval status: %w", err)
+	}
+
+	e.logger.Info().Int64("job_id", jobID).Msg("job status updated to waiting_approval")
+
+	// Wait for approval via polling (simple implementation)
+	// In production, you might want to use PostgreSQL LISTEN/NOTIFY
+	return true, e.waitForApproval(ctx, jobID, db)
+}
+
+// waitForApproval polls the database for approval status changes.
+// Blocks until job is approved (status = success) or rejected (status = failure).
+func (e *Executor) waitForApproval(ctx context.Context, jobID int64, db *database.DB) error {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	// Get timeout from outputs if specified (default 1 hour)
+	timeoutDuration := 1 * time.Hour
+	deadline := time.Now().Add(timeoutDuration)
+
+	e.logger.Info().Int64("job_id", jobID).Msg("waiting for approval (polling every 5 seconds)")
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			// Check job status
+			job, err := db.Queries.GetJob(ctx, jobID)
+			if err != nil {
+				e.logger.Error().Err(err).Int64("job_id", jobID).Msg("failed to get job status during approval wait")
+				continue
+			}
+
+			switch job.Status {
+			case "success":
+				// Approved - continue execution
+				e.logger.Info().Int64("job_id", jobID).Msg("job approved, resuming execution")
+				return nil
+			case "failure":
+				// Rejected - fail the job
+				errorMsg := "job rejected"
+				if job.LastError != nil {
+					errorMsg = *job.LastError
+				}
+				return fmt.Errorf("job rejected: %s", errorMsg)
+			case "waiting_approval":
+				// Still waiting, check timeout
+				if time.Now().After(deadline) {
+					return fmt.Errorf("approval timeout exceeded")
+				}
+				// Continue polling
+			default:
+				// Unexpected status
+				e.logger.Warn().Int64("job_id", jobID).Str("status", job.Status).Msg("unexpected job status during approval wait")
+			}
+		}
+	}
+}
+

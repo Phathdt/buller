@@ -1,0 +1,73 @@
+name: Test Approval Gate
+on: manual
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: ./ext/checkout
+
+      - name: Setup Node.js
+        uses: ./ext/setup-node
+        with:
+          node-version: "26"
+
+      - name: Create planning artifacts
+        run: |
+          echo "# Product Requirements Document" > PRD.md
+          echo "" >> PRD.md
+          echo "## Feature: User Authentication" >> PRD.md
+          echo "- Implement JWT-based authentication" >> PRD.md
+          echo "- Add login/logout endpoints" >> PRD.md
+          echo "" >> PRD.md
+
+          echo "# Architecture Decision Record" > ADR.md
+          echo "" >> ADR.md
+          echo "## Decision: Use PostgreSQL for user storage" >> ADR.md
+          echo "- Rationale: ACID compliance and JSON support" >> ADR.md
+          echo "" >> ADR.md
+
+          echo "# Implementation Plan" > PLAN.md
+          echo "" >> PLAN.md
+          echo "## Phase 1: Database Schema" >> PLAN.md
+          echo "1. Create users table" >> PLAN.md
+          echo "2. Add authentication columns" >> PLAN.md
+          echo "" >> PLAN.md
+          echo "## Phase 2: API Endpoints" >> PLAN.md
+          echo "1. POST /api/auth/login" >> PLAN.md
+          echo "2. POST /api/auth/logout" >> PLAN.md
+
+      - name: Upload planning artifacts
+        uses: ./ext/upload-artifact
+        with:
+          name: planning-docs
+          path: |
+            PRD.md
+            ADR.md
+            PLAN.md
+
+      - name: Request approval
+        uses: ./ext/human-approve
+        with:
+          message: "Review planning documents before proceeding to implementation"
+          artifacts: "PRD.md,ADR.md,PLAN.md"
+          timeout: "3600"
+
+  implement:
+    runs-on: ubuntu-latest
+    needs: [plan]
+    steps:
+      - name: Download planning artifacts
+        uses: ./ext/download-artifact
+        with:
+          name: planning-docs
+
+      - name: Show what would be implemented
+        run: |
+          echo "Planning phase completed and approved!"
+          echo "Implementation would proceed with these artifacts:"
+          ls -la *.md
+          echo ""
+          echo "PRD Contents:"
+          cat PRD.md
