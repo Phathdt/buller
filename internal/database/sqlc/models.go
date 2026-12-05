@@ -56,6 +56,18 @@ type Job struct {
 	AgentSessionID *string `json:"agent_session_id"`
 	// Last message activity timestamp for idle monitoring
 	LastActivityAt pgtype.Timestamp `json:"last_activity_at"`
+	// planning or implementation for agent jobs
+	Phase *string `json:"phase"`
+	// JSON map of artifact names to S3 keys and artifact IDs
+	PlanningArtifacts []byte `json:"planning_artifacts"`
+	// GitHub PR URL created by implementation phase
+	ImplementationPrUrl *string `json:"implementation_pr_url"`
+	// True if job has human-approve step
+	ApprovalRequired *bool `json:"approval_required"`
+	// User ID who approved the job
+	ApprovedBy *string `json:"approved_by"`
+	// Timestamp when job was approved
+	ApprovedAt pgtype.Timestamp `json:"approved_at"`
 }
 
 // Per-step logs for each job execution

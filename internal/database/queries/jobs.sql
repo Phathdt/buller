@@ -113,3 +113,8 @@ ORDER BY timestamp, step, seq;
 UPDATE jobs
 SET last_activity_at = now()
 WHERE id = $1;
+
+-- name: UpdateJobSession :exec
+UPDATE jobs
+SET agent_session_id = $2
+WHERE id = $1;

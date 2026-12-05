@@ -1,0 +1,75 @@
+name: Human Approve
+description: Pause job execution and wait for human approval before proceeding
+inputs:
+  message:
+    description: Message to display in the approval dialog
+    required: false
+    default: "Please review and approve to proceed"
+  artifacts:
+    description: Comma-separated list of artifact names to review
+    required: false
+    default: ""
+  timeout:
+    description: Approval timeout in seconds (0 = no timeout)
+    required: false
+    default: "0"
+outputs:
+  approved:
+    description: Whether the job was approved (true/false)
+    value: ${{ steps.approve.outputs.approved }}
+  approved_by:
+    description: User ID who approved
+    value: ${{ steps.approve.outputs.approved_by }}
+  approved_at:
+    description: Timestamp when approved
+    value: ${{ steps.approve.outputs.approved_at }}
+runs:
+  using: composite
+  steps:
+    - id: approve
+      name: Wait for approval
+      shell: sh
+      run: |
+        set -e
+
+        MESSAGE="${INPUT_MESSAGE:-Please review and approve to proceed}"
+        ARTIFACTS="${INPUT_ARTIFACTS:-}"
+        TIMEOUT="${INPUT_TIMEOUT:-0}"
+
+        echo "========================================="
+        echo "HUMAN APPROVAL REQUIRED"
+        echo "========================================="
+        echo "Message: $MESSAGE"
+
+        if [ -n "$ARTIFACTS" ]; then
+          echo ""
+          echo "Artifacts to review:"
+          echo "$ARTIFACTS" | tr ',' '\n' | while read -r artifact; do
+            if [ -n "$artifact" ]; then
+              echo "  - $artifact"
+            fi
+          done
+        fi
+
+        echo ""
+        echo "Job status changed to: waiting_approval"
+        echo "Waiting for approval via API or UI..."
+
+        if [ "$TIMEOUT" != "0" ]; then
+          echo "Timeout: ${TIMEOUT}s"
+        fi
+
+        # Signal to worker that we need approval
+        # Worker will detect this output and update job status
+        echo "APPROVAL_REQUIRED=true"
+        echo "APPROVAL_MESSAGE=$MESSAGE"
+        echo "APPROVAL_ARTIFACTS=$ARTIFACTS"
+        echo "APPROVAL_TIMEOUT=$TIMEOUT"
+
+        # This step will pause here until worker receives approval
+        # and continues/cancels the job
+        # (Implementation in worker will handle the actual wait logic)
+
+        # For now, we just mark the requirement
+        # The worker's step executor will handle the pause/resume
+        echo "approved=pending" >> "$GITHUB_OUTPUT"
