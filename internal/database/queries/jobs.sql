@@ -118,3 +118,35 @@ WHERE id = $1;
 UPDATE jobs
 SET agent_session_id = $2
 WHERE id = $1;
+
+-- name: UpdateJobContainerInfo :exec
+UPDATE jobs
+SET container_host = $2,
+    container_port = $3
+WHERE id = $1;
+
+-- name: UpdateJobApprovalStatus :exec
+UPDATE jobs
+SET status = $2,
+    approval_required = $3
+WHERE id = $1;
+
+-- name: ApproveJob :exec
+UPDATE jobs
+SET status = $2,
+    approved_by = $3,
+    approved_at = now()
+WHERE id = $1;
+
+-- name: RejectJob :exec
+UPDATE jobs
+SET status = $2,
+    last_error = $3
+WHERE id = $1;
+
+-- name: GetJobsWaitingApproval :many
+SELECT * FROM jobs
+WHERE approval_required = true
+  AND status = 'waiting_approval'
+ORDER BY created_at DESC;
+

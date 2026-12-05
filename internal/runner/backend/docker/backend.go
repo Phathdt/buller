@@ -10,6 +10,7 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/client"
 	"github.com/phathdt/buller/internal/database"
+	"github.com/phathdt/buller/internal/database/sqlc"
 	"github.com/phathdt/buller/internal/masking"
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/agent"
@@ -450,6 +451,23 @@ func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job, wo
 	}
 
 	b.logger.Info().Msg("agent service is ready")
+
+	// Step 4a: Update job with container info for message forwarding
+	host := "localhost"
+	portInt32 := int32(port)
+	if err := b.db.Queries.UpdateJobContainerInfo(ctx, sqlc.UpdateJobContainerInfoParams{
+		ID:            job.ID,
+		ContainerHost: &host,
+		ContainerPort: &portInt32,
+	}); err != nil {
+		b.logger.Warn().Err(err).Msg("failed to update job container info")
+	} else {
+		b.logger.Info().
+			Int64("job_id", job.ID).
+			Str("host", host).
+			Int("port", port).
+			Msg("job container info updated for message forwarding")
+	}
 
 	// Step 5: Create event handler for artifacts
 	var eventHandler *agent.EventHandler

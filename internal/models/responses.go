@@ -114,3 +114,14 @@ type ListJobsWaitingApprovalResponse struct {
 	Jobs  []Job `json:"jobs"`
 	Count int   `json:"count"`
 }
+
+// SendMessageRequest represents the request to send a message to an agent
+type SendMessageRequest struct {
+	Message string `json:"message"`
+}
+
+// SendMessageResponse represents the response from an agent
+type SendMessageResponse struct {
+	Response  string `json:"response"`
+	SessionID string `json:"session_id"`
+}

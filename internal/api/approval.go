@@ -141,7 +141,7 @@ func (s *Server) GetJobsWaitingApprovalHandler(c fiber.Ctx) error {
 		limit = 100
 	}
 
-	jobs, err := s.db.Queries.GetJobsWaitingApproval(c.Context(), int32(limit))
+	jobs, err := s.db.Queries.GetJobsWaitingApproval(c.Context())
 	if err != nil {
 		s.logger.Error().Err(err).Msg("failed to get jobs waiting approval")
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{

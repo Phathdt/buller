@@ -68,6 +68,10 @@ type Job struct {
 	ApprovedBy *string `json:"approved_by"`
 	// Timestamp when job was approved
 	ApprovedAt pgtype.Timestamp `json:"approved_at"`
+	// Host where agent container is running (for multi-runner support)
+	ContainerHost *string `json:"container_host"`
+	// Port where agent HTTP service is listening
+	ContainerPort *int32 `json:"container_port"`
 }
 
 // Per-step logs for each job execution

@@ -77,6 +77,16 @@ func ToInternalJob(j sqlc.Job) (*models.Job, error) {
 	if j.Needs != nil {
 		job.Needs = j.Needs
 	}
+	if j.AgentSessionID != nil {
+		job.AgentSessionID = j.AgentSessionID
+	}
+	if j.ContainerHost != nil {
+		job.ContainerHost = j.ContainerHost
+	}
+	if j.ContainerPort != nil {
+		port := int(*j.ContainerPort)
+		job.ContainerPort = &port
+	}
 
 	return job, nil
 }
