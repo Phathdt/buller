@@ -1,0 +1,38 @@
+name: Test Go Agent Build
+on:
+  workflow_dispatch:
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: ./ext/setup-go
+        with:
+          version: "1.26"
+
+      - name: Build agent binary
+        run: |
+          cd ext/claude-interact/src/go
+          go build -o /tmp/agent-binary ./cmd/agent/main.go
+          ls -lh /tmp/agent-binary
+          file /tmp/agent-binary
+
+      - name: Run health check only
+        run: |
+          # Start agent in background without API key (will start but API calls will fail)
+          PORT=8888 /tmp/agent-binary &
+          AGENT_PID=$!
+          echo "Agent PID: $AGENT_PID"
+
+          # Wait for startup
+          sleep 3
+
+          # Test health endpoint
+          curl -v http://localhost:8888/health
+
+          # Cleanup
+          kill $AGENT_PID || true
