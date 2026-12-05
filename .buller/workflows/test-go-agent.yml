@@ -1,0 +1,73 @@
+name: Test Go Agent Service
+on:
+  workflow_dispatch:
+
+jobs:
+  test-go-interactive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        run: |
+          apt-get update && apt-get install -y golang-1.26
+          ln -sf /usr/lib/go-1.26/bin/go /usr/bin/go
+
+      - name: Start Claude Agent (Go)
+        uses: ./ext/claude-interact
+        with:
+          mode: interactive
+          language: go
+          port: 8080
+
+      - name: Test health endpoint
+        run: |
+          echo "Testing health endpoint..."
+          response=$(curl -s http://localhost:8080/health)
+          echo "Response: $response"
+
+          if echo "$response" | grep -q '"status":"ok"'; then
+            echo "✅ Health check passed"
+          else
+            echo "❌ Health check failed"
+            exit 1
+          fi
+
+      - name: Test message endpoint
+        run: |
+          echo "Testing POST /message..."
+          response=$(curl -s -X POST http://localhost:8080/message \
+            -H "Content-Type: application/json" \
+            -d '{"message":"Hello, what is 2+2?"}')
+
+          echo "Response: $response"
+
+          if [ -n "$response" ]; then
+            echo "✅ Message endpoint responded"
+          else
+            echo "❌ Message endpoint failed"
+            exit 1
+          fi
+
+      - name: Check agent process
+        run: |
+          if [ -n "$AGENT_PID" ] && kill -0 $AGENT_PID 2>/dev/null; then
+            echo "✅ Agent process $AGENT_PID is running"
+          else
+            echo "❌ Agent process not found"
+            exit 1
+          fi
+
+      - name: Check environment variables
+        run: |
+          echo "AGENT_PORT=$AGENT_PORT"
+          echo "AGENT_PID=$AGENT_PID"
+          echo "AGENT_MODE=$AGENT_MODE"
+
+          if [ "$AGENT_PORT" = "8080" ] && [ -n "$AGENT_PID" ] && [ "$AGENT_MODE" = "interactive" ]; then
+            echo "✅ Environment variables set correctly"
+          else
+            echo "❌ Environment variables incomplete"
+            exit 1
+          fi
