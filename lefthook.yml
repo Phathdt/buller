@@ -1,0 +1,39 @@
+pre-commit:
+  commands:
+    check-file-size:
+      run: |
+        set -e
+        MAX_SIZE=1048576  # 1MB in bytes
+
+        # Get list of staged files
+        FILES=$(git diff --cached --name-only --diff-filter=ACM)
+
+        if [ -z "$FILES" ]; then
+          exit 0
+        fi
+
+        LARGE_FILES=""
+
+        for FILE in $FILES; do
+          if [ -f "$FILE" ]; then
+            SIZE=$(wc -c < "$FILE")
+            if [ "$SIZE" -gt "$MAX_SIZE" ]; then
+              SIZE_MB=$(echo "scale=2; $SIZE / 1048576" | bc)
+              LARGE_FILES="${LARGE_FILES}\n  - ${FILE} (${SIZE_MB}MB)"
+            fi
+          fi
+        done
+
+        if [ -n "$LARGE_FILES" ]; then
+          printf "❌ ERROR: Files larger than 1MB detected:\n"
+          printf "%b\n" "$LARGE_FILES"
+          printf "\n"
+          printf "Large files should not be committed to git.\n"
+          printf "Consider:\n"
+          printf "  - Using Git LFS for binary files\n"
+          printf "  - Adding to .gitignore\n"
+          printf "  - Storing in external storage (S3, CDN, etc.)\n"
+          exit 1
+        fi
+
+        echo "✓ All files are under 1MB"
