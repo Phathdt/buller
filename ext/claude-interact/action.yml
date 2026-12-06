@@ -9,13 +9,17 @@ inputs:
     required: false
     default: "typescript"
   api-key:
-    description: Anthropic API key (ANTHROPIC_API_KEY). Pass via secrets.
+    description: Anthropic API key or token. Pass via secrets.
     required: false
     default: ""
   base-url:
-    description: Custom Anthropic API base URL (ANTHROPIC_BASE_URL). For proxies or alternative endpoints.
+    description: Custom Anthropic API base URL. For proxies or alternative endpoints.
     required: false
     default: ""
+  auth-scheme:
+    description: 'Authentication scheme: "x-api-key" (default) sets ANTHROPIC_API_KEY, "bearer" sets ANTHROPIC_AUTH_TOKEN'
+    required: false
+    default: "x-api-key"
   model:
     description: Claude model id
     required: false
@@ -74,11 +78,40 @@ runs:
         export PORT
         export WORKSPACE_DIR="$ROOT"
         export CLAUDE_MODEL="${INPUT_MODEL:-claude-opus-5-5}"
-        if [ -n "${INPUT_API_KEY:-}" ]; then
-          export ANTHROPIC_API_KEY="$INPUT_API_KEY"
+
+        # Configure API credentials with auth scheme support
+        API_KEY="${INPUT_API_KEY:-}"
+        SCHEME="${INPUT_AUTH_SCHEME:-x-api-key}"
+
+        if [ -n "$API_KEY" ]; then
+          case "$SCHEME" in
+            bearer)
+              export ANTHROPIC_AUTH_TOKEN="$API_KEY"
+              ;;
+            x-api-key)
+              export ANTHROPIC_API_KEY="$API_KEY"
+              ;;
+            *)
+              echo "::error::claude-interact: auth-scheme must be 'x-api-key' or 'bearer' (got '$SCHEME')"
+              exit 1
+              ;;
+          esac
         fi
-        if [ -n "${INPUT_BASE_URL:-}" ]; then
-          export ANTHROPIC_BASE_URL="$INPUT_BASE_URL"
+
+        BASE_URL="${INPUT_BASE_URL:-}"
+        if [ -n "$BASE_URL" ]; then
+          # Validate that base URL is http(s) with a host
+          case "$BASE_URL" in
+            http://*|https://*)
+              # Remove trailing slash
+              BASE_URL="${BASE_URL%/}"
+              export ANTHROPIC_BASE_URL="$BASE_URL"
+              ;;
+            *)
+              echo "::error::claude-interact: base-url must start with http:// or https://"
+              exit 1
+              ;;
+          esac
         fi
 
         # One server per job: reuse it if a previous step already started one.

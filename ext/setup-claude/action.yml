@@ -6,13 +6,17 @@ inputs:
     required: false
     default: "latest"
   api-key:
-    description: Anthropic API key (ANTHROPIC_API_KEY). Pass via secrets.
+    description: Anthropic API key or token. Pass via secrets.
     required: false
     default: ""
   base-url:
-    description: Custom Anthropic API base URL (ANTHROPIC_BASE_URL). For proxies or alternative endpoints.
+    description: Custom Anthropic API base URL. For proxies or alternative endpoints.
     required: false
     default: ""
+  auth-scheme:
+    description: 'Authentication scheme: "x-api-key" (default) sets ANTHROPIC_API_KEY, "bearer" sets ANTHROPIC_AUTH_TOKEN'
+    required: false
+    default: "x-api-key"
 outputs:
   claude-version:
     description: Installed Claude Code version
@@ -59,11 +63,35 @@ runs:
 
         # Configure API credentials via GITHUB_ENV so all subsequent steps inherit them
         API_KEY="${INPUT_API_KEY:-}"
+        SCHEME="${INPUT_AUTH_SCHEME:-x-api-key}"
+
         if [ -n "$API_KEY" ]; then
-          echo "ANTHROPIC_API_KEY=$API_KEY" >> "$GITHUB_ENV"
+          case "$SCHEME" in
+            bearer)
+              echo "ANTHROPIC_AUTH_TOKEN=$API_KEY" >> "$GITHUB_ENV"
+              ;;
+            x-api-key)
+              echo "ANTHROPIC_API_KEY=$API_KEY" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "::error::setup-claude: auth-scheme must be 'x-api-key' or 'bearer' (got '$SCHEME')"
+              exit 1
+              ;;
+          esac
         fi
 
         BASE_URL="${INPUT_BASE_URL:-}"
         if [ -n "$BASE_URL" ]; then
-          echo "ANTHROPIC_BASE_URL=$BASE_URL" >> "$GITHUB_ENV"
+          # Validate that base URL is http(s) with a host
+          case "$BASE_URL" in
+            http://*|https://*)
+              # Remove trailing slash
+              BASE_URL="${BASE_URL%/}"
+              echo "ANTHROPIC_BASE_URL=$BASE_URL" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "::error::setup-claude: base-url must start with http:// or https://"
+              exit 1
+              ;;
+          esac
         fi

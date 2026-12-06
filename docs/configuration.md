@@ -36,6 +36,28 @@ Max processes per job.
 
 Default: `1024`
 
+### Claude Agent Configuration
+
+The `setup-claude` and `claude-interact` actions support flexible authentication schemes for different Claude API endpoints.
+
+**Authentication Schemes:**
+
+- `auth-scheme: x-api-key` (default) — Sets `ANTHROPIC_API_KEY` for standard Anthropic API
+- `auth-scheme: bearer` — Sets `ANTHROPIC_AUTH_TOKEN` for proxy endpoints requiring Bearer token
+
+**Example Usage:**
+
+```yaml
+steps:
+  - uses: ./ext/setup-claude
+    with:
+      api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+      auth-scheme: x-api-key  # or bearer
+      base-url: https://api.anthropic.com  # optional custom endpoint
+```
+
+See [ext/README.md](../ext/README.md) for complete action documentation.
+
 ## Docker Requirements
 
 ### Local Development

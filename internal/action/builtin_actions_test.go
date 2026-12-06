@@ -83,8 +83,8 @@ func TestParseActionYAML_SetupNode(t *testing.T) {
 	if action.Runs.Using != "composite" {
 		t.Errorf("runs.using: want composite, got %q", action.Runs.Using)
 	}
-	if len(action.Runs.Steps) != 1 {
-		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
+	if len(action.Runs.Steps) != 2 {
+		t.Fatalf("runs.steps: want 2, got %d", len(action.Runs.Steps))
 	}
 
 	if _, ok := action.Inputs["node-version"]; !ok {
@@ -113,7 +113,7 @@ func TestParseActionYAML_SetupClaude(t *testing.T) {
 		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
 	}
 
-	for _, key := range []string{"api-key", "base-url", "version"} {
+	for _, key := range []string{"api-key", "base-url", "auth-scheme", "version"} {
 		if _, ok := action.Inputs[key]; !ok {
 			t.Errorf("missing input %q", key)
 		}
@@ -223,7 +223,7 @@ func TestParseActionYAML_ClaudeInteract(t *testing.T) {
 		t.Fatalf("runs.steps: want 1, got %d", len(action.Runs.Steps))
 	}
 
-	for _, key := range []string{"mode", "language", "api-key", "base-url", "model", "port"} {
+	for _, key := range []string{"mode", "language", "api-key", "base-url", "auth-scheme", "model", "port"} {
 		if _, ok := action.Inputs[key]; !ok {
 			t.Errorf("missing input %q", key)
 		}

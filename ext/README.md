@@ -1,17 +1,17 @@
 # Built-in Extensions
 
-Thư mục này chứa các built-in actions tương thích GitHub Actions, chạy local không cần network hay GitHub token.
+This directory contains built-in actions compatible with GitHub Actions, running locally without requiring network access or GitHub tokens.
 
 ## Available Actions
 
 ### ext/checkout
 
-Clone git repository vào workspace.
+Clone git repository into workspace.
 
 **Inputs:**
-- `repository` — Git URL hoặc shorthand `owner/repo` (mặc định: `$GITHUB_REPOSITORY`)
-- `ref` — Branch, tag hoặc SHA (mặc định: `$GITHUB_REF`)
-- `path` — Relative path trong workspace (mặc định: `.`)
+- `repository` — Git URL or shorthand `owner/repo` (default: `$GITHUB_REPOSITORY`)
+- `ref` — Branch, tag or SHA (default: `$GITHUB_REF`)
+- `path` — Relative path in workspace (default: `.`)
 
 **Example:**
 ```yaml
@@ -22,19 +22,19 @@ steps:
       ref: main
 ```
 
-**Requirements:** Container phải có `git` binary.
+**Requirements:** Container must have `git` binary.
 
 ---
 
 ### ext/setup-go
 
-Verify Go toolchain và check version.
+Verify Go toolchain and check version.
 
 **Inputs:**
-- `go-version` — Expected Go version như `"1.23"` (optional)
+- `go-version` — Expected Go version like `"1.23"` (optional)
 
 **Outputs:**
-- `go-version` — Actual Go version từ container
+- `go-version` — Actual Go version from container
 
 **Example:**
 ```yaml
@@ -44,19 +44,19 @@ steps:
       go-version: "1.23"
 ```
 
-**Requirements:** Container phải có `go` binary (dùng image `golang:*`).
+**Requirements:** Container must have `go` binary (use image `golang:*`).
 
 ---
 
 ### ext/setup-node
 
-Verify Node.js toolchain và check version.
+Verify Node.js toolchain and check version.
 
 **Inputs:**
-- `node-version` — Expected Node version như `"20"` (optional)
+- `node-version` — Expected Node version like `"20"` (optional)
 
 **Outputs:**
-- `node-version` — Actual Node version từ container
+- `node-version` — Actual Node version from container
 
 **Example:**
 ```yaml
@@ -66,21 +66,58 @@ steps:
       node-version: "20"
 ```
 
-**Requirements:** Container phải có `node` binary (dùng image `node:*`).
+**Requirements:** Container must have `node` binary (use image `node:*`).
+
+---
+
+### ext/setup-claude
+
+Install Claude Code CLI and configure API credentials.
+
+**Inputs:**
+- `version` — Claude Code version like `"latest"` or `"1.0.0"` (default: `latest`)
+- `api-key` — Anthropic API key or token (optional)
+- `base-url` — Custom API base URL (optional)
+- `auth-scheme` — `x-api-key` (default) sets `ANTHROPIC_API_KEY`, `bearer` sets `ANTHROPIC_AUTH_TOKEN`
+
+**Outputs:**
+- `claude-version` — Installed Claude Code version
+
+**Example:**
+```yaml
+steps:
+  - uses: ./ext/setup-node
+    with:
+      node-version: "22"
+
+  - uses: ./ext/setup-claude
+    with:
+      api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+      version: latest
+```
+
+**Authentication Schemes:**
+- `x-api-key` (default) — Standard Anthropic API key → `ANTHROPIC_API_KEY`
+- `bearer` — Bearer token for proxy endpoints → `ANTHROPIC_AUTH_TOKEN`
+
+Credentials are exported to `$GITHUB_ENV` so subsequent steps inherit them.
+
+**Requirements:** Node.js + pnpm.
 
 ---
 
 ### ext/claude-interact
 
-Chạy Claude agent service (TypeScript) ngay trong job container. Service dùng `@anthropic-ai/claude-agent-sdk` (built-in harness và tools như Claude Code CLI), tự persist conversation và resume session qua `session_id`. Action build source tại `ext/claude-interact/src/typescript`, start server ở background và export `AGENT_PID`, `AGENT_PORT`, `AGENT_URL`, `AGENT_MODE` vào `$GITHUB_ENV`.
+Run Claude agent service (TypeScript) inside the job container. Service uses `@anthropic-ai/claude-agent-sdk` (built-in harness and tools like Claude Code CLI), automatically persists conversation and resumes session via `session_id`. Action builds source at `ext/claude-interact/src/typescript`, starts server in background and exports `AGENT_PID`, `AGENT_PORT`, `AGENT_URL`, `AGENT_MODE` to `$GITHUB_ENV`.
 
 **Inputs:**
-- `mode` — `interactive` hoặc `autonomous` (required)
-- `language` — `typescript` (mặc định: `typescript`)
-- `api-key` — Anthropic API key (optional, fallback về env)
-- `base-url` — Custom API base URL (optional, fallback về env)
-- `model` — Model id (mặc định: `claude-opus-5-5`)
-- `port` — Port server lắng nghe (mặc định: `8080`)
+- `mode` — `interactive` or `autonomous` (required)
+- `language` — `typescript` (default: `typescript`)
+- `api-key` — Anthropic API key or token (optional, falls back to env)
+- `base-url` — Custom API base URL (optional, falls back to env)
+- `auth-scheme` — `x-api-key` (default) sets `ANTHROPIC_API_KEY`, `bearer` sets `ANTHROPIC_AUTH_TOKEN`
+- `model` — Model id (default: `claude-opus-5-5`)
+- `port` — Port the server listens on (default: `8080`)
 
 **Example:**
 ```yaml
@@ -98,28 +135,28 @@ steps:
     run: |
       curl -sS -X POST "$AGENT_URL/message" \
         -H 'content-type: application/json' \
-        -d '{"message":"Phân tích README và tạo plans/PRD.md"}'
+        -d '{"message":"Analyze README and create plans/PRD.md"}'
 ```
 
-Server log và event `EVENT: {...}` nằm trong `$GITHUB_WORKSPACE/.claude-interact.log`.
+Server logs and events `EVENT: {...}` are written to `$GITHUB_WORKSPACE/.claude-interact.log`.
 
-**Requirements:** Node.js + pnpm. Action tự chạy `pnpm install --frozen-lockfile` và `pnpm run build` trước khi start server.
+**Requirements:** Node.js + pnpm. Action automatically runs `pnpm install --frozen-lockfile` and `pnpm run build` before starting server.
 
 ---
 
 ## How It Works
 
-1. User viết `uses: ./ext/<name>` trong workflow YAML
-2. Action resolver nhận ra local path → load `ext/<name>/action.yml`
-3. Composite action runner execute các steps trong `runs.steps`
-4. Inputs map vào env vars `INPUT_<KEY>` (uppercase)
-5. Outputs ghi vào `$GITHUB_OUTPUT` file
+1. User writes `uses: ./ext/<name>` in workflow YAML
+2. Action resolver detects local path → loads `ext/<name>/action.yml`
+3. Composite action runner executes steps in `runs.steps`
+4. Inputs map to env vars `INPUT_<KEY>` (uppercase)
+5. Outputs write to `$GITHUB_OUTPUT` file
 
 ## Writing New Extensions
 
-Mỗi extension cần:
+Each extension needs:
 
-1. **action.yml** — metadata file theo GitHub Actions schema:
+1. **action.yml** — metadata file following GitHub Actions schema:
    ```yaml
    name: My Action
    description: What it does
@@ -141,24 +178,24 @@ Mỗi extension cần:
            echo "my-output=value" >> "$GITHUB_OUTPUT"
    ```
 
-2. **Shell script logic** — inline trong `run:` hoặc external script
-3. **Input access** — đọc từ env vars `INPUT_<KEY>` (uppercase, dashes → underscores)
-4. **Output writing** — ghi `key=value` vào `$GITHUB_OUTPUT`
+2. **Shell script logic** — inline in `run:` or external script
+3. **Input access** — read from env vars `INPUT_<KEY>` (uppercase, dashes → underscores)
+4. **Output writing** — write `key=value` to `$GITHUB_OUTPUT`
 
 ## Available Context
 
-Mỗi step trong composite action có các env vars:
+Each step in composite action has these env vars:
 
 - `GITHUB_WORKSPACE` — `/workspace` (container path)
-- `GITHUB_OUTPUT` — File path để ghi outputs
-- `GITHUB_REPOSITORY` — `owner/repo` hoặc git URL (nếu được set)
-- `GITHUB_SHA` — Commit SHA (nếu được set)
-- `GITHUB_REF` — `refs/heads/branch` hoặc `refs/tags/tag` (nếu được set)
-- `INPUT_<KEY>` — Inputs từ `with:` (uppercase, kebab-case → SNAKE_CASE)
+- `GITHUB_OUTPUT` — File path to write outputs
+- `GITHUB_REPOSITORY` — `owner/repo` or git URL (if set)
+- `GITHUB_SHA` — Commit SHA (if set)
+- `GITHUB_REF` — `refs/heads/branch` or `refs/tags/tag` (if set)
+- `INPUT_<KEY>` — Inputs from `with:` (uppercase, kebab-case → SNAKE_CASE)
 
 ## Testing
 
-Test một extension:
+Test an extension:
 
 ```bash
 # Enqueue demo workflow
@@ -168,7 +205,7 @@ Test một extension:
 curl http://localhost:8080/api/runs/<run-id>/logs
 ```
 
-Hoặc unit test action.yml parsing:
+Or unit test action.yml parsing:
 
 ```go
 // internal/action/builtin_actions_test.go
