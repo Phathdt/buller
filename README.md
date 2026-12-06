@@ -289,6 +289,20 @@ jobs:
 
 ## Development
 
+### Initial Setup
+
+For first-time setup, run:
+```bash
+make setup
+```
+
+This will:
+- Install Go dependencies (goose, sqlc)
+- Install git hooks (lefthook)
+- Create `.env` file from template
+
+**Note:** Lefthook will automatically check for large files (>1MB) on every commit and block them.
+
 ### Build
 ```bash
 make build
@@ -303,6 +317,20 @@ make test
 ```bash
 make fmt
 ```
+
+### Git Hooks
+
+Install lefthook hooks:
+```bash
+make lefthook-install
+```
+
+Uninstall lefthook hooks:
+```bash
+make lefthook-uninstall
+```
+
+The pre-commit hook will prevent committing files larger than 1MB to keep the repository clean.
 
 ### Docker Build
 ```bash

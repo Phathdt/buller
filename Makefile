@@ -1,4 +1,4 @@
-.PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env
+.PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env lefthook-install lefthook-uninstall
 
 # Build binaries
 build:
@@ -66,12 +66,38 @@ install:
 	go mod download
 	go install github.com/pressly/goose/v3/cmd/goose@latest
 	go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+	@if command -v lefthook >/dev/null 2>&1; then \
+		echo "📦 Installing lefthook hooks..."; \
+		lefthook install; \
+		echo "✅ Lefthook hooks installed"; \
+	else \
+		echo "⚠️  Lefthook not found. Install it with:"; \
+		echo "   - brew install lefthook (macOS)"; \
+		echo "   - go install github.com/evilmartians/lefthook@latest (Go)"; \
+		echo "   - npm install -g lefthook (npm)"; \
+	fi
 
 fmt:
 	go fmt ./...
 
 lint:
 	golangci-lint run
+
+# Git hooks with lefthook
+lefthook-install:
+	@if command -v lefthook >/dev/null 2>&1; then \
+		lefthook install; \
+		echo "✅ Lefthook hooks installed"; \
+	else \
+		echo "❌ Lefthook not found. Install it first:"; \
+		echo "   - brew install lefthook (macOS)"; \
+		echo "   - go install github.com/evilmartians/lefthook@latest (Go)"; \
+		echo "   - npm install -g lefthook (npm)"; \
+		exit 1; \
+	fi
+
+lefthook-uninstall:
+	lefthook uninstall
 
 # Web development
 web-install:
@@ -114,4 +140,6 @@ setup: install setup-env
 	@echo "  3. Run 'make migrate' to apply database migrations"
 	@echo "  4. Run 'make setup-s3' to configure S3 storage"
 	@echo "  5. Run 'make run-control' to start the control plane"
+	@echo ""
+	@echo "Git hooks are installed via lefthook - they will run automatically on commit."
 	@echo ""
