@@ -2,7 +2,7 @@ name: Setup Claude Code
 description: Install Claude Code CLI and configure API credentials
 inputs:
   version:
-    description: Claude Code npm version to install (e.g. "latest", "1.0.0")
+    description: Claude Code version to install (e.g. "latest", "1.0.0")
     required: false
     default: "latest"
   api-key:
@@ -31,6 +31,11 @@ runs:
           exit 1
         fi
 
+        if ! command -v pnpm >/dev/null 2>&1; then
+          echo "::error::setup-claude: pnpm is required. Add ./ext/setup-node before this step."
+          exit 1
+        fi
+
         WANT="${INPUT_VERSION:-latest}"
 
         if command -v claude >/dev/null 2>&1; then
@@ -41,11 +46,11 @@ runs:
             # Still configure env even if already installed
           else
             echo "Upgrading Claude Code $CURRENT → $WANT"
-            npm install -g "@anthropic-ai/claude-code@${WANT}"
+            pnpm add -g "@anthropic-ai/claude-code@${WANT}"
           fi
         else
           echo "Installing Claude Code@${WANT}..."
-          npm install -g "@anthropic-ai/claude-code@${WANT}"
+          pnpm add -g "@anthropic-ai/claude-code@${WANT}"
         fi
 
         ACTUAL=$(claude --version 2>/dev/null || echo "unknown")

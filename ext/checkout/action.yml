@@ -13,6 +13,10 @@ inputs:
     description: Relative path under workspace to clone into
     required: false
     default: "."
+  token:
+    description: Personal access token (PAT) for private repositories
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,6 +33,7 @@ runs:
         REPO="${INPUT_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
         REF="${INPUT_REF:-${GITHUB_REF:-}}"
         INPUT_PATH="${INPUT_PATH:-.}"
+        TOKEN="${INPUT_TOKEN:-}"
 
         # Guard against path traversal via INPUT_PATH
         case "$INPUT_PATH" in
@@ -56,6 +61,30 @@ runs:
           *) REPO="https://github.com/${REPO}.git" ;;
         esac
 
+        # Inject token for private repository authentication
+        # Supports: GitHub (https://x-token:<TOKEN>@github.com)
+        #           GitLab (https://oauth2:<TOKEN>@gitlab.com)
+        #           Generic (https://<USERNAME>:<TOKEN>@host.com)
+        if [ -n "$TOKEN" ]; then
+          case "$REPO" in
+            https://github.com/*)
+              # GitHub: use x-token as username
+              REPO=$(echo "$REPO" | sed "s|https://github.com/|https://x-token:${TOKEN}@github.com/|")
+              ;;
+            https://gitlab.com/*|https://gitlab.*/*)
+              # GitLab: use oauth2 as username
+              REPO=$(echo "$REPO" | sed "s|https://\([^/]*\)/|https://oauth2:${TOKEN}@\1/|")
+              ;;
+            https://*)
+              # Generic HTTPS: inject token with x-token username
+              REPO=$(echo "$REPO" | sed "s|https://\([^/]*\)/|https://x-token:${TOKEN}@\1/|")
+              ;;
+            *)
+              echo "::warning::checkout: token provided but repository URL is not HTTPS; authentication may fail"
+              ;;
+          esac
+        fi
+
         mkdir -p "$DEST"
 
         echo "Cloning $REPO into $DEST"
@@ -68,6 +97,14 @@ runs:
           git -C "$DEST" checkout --detach FETCH_HEAD 2>&1
         else
           git clone --depth 1 --branch -- "$REF" "$REPO" "$DEST" 2>&1
+        fi
+
+        # Remove credentials from git config to prevent token leakage
+        if [ -n "$TOKEN" ]; then
+          git -C "$DEST" config --unset-all remote.origin.url 2>/dev/null || true
+          # Set URL without credentials
+          CLEAN_REPO=$(echo "$REPO" | sed 's|://[^@]*@|://|')
+          git -C "$DEST" remote set-url origin "$CLEAN_REPO"
         fi
 
         echo "Checkout complete: $(ls "$DEST" | head -5)"

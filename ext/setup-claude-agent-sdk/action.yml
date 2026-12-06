@@ -64,16 +64,22 @@ runs:
             exit 1
           fi
 
+          # Check if pnpm is available
+          if ! command -v pnpm >/dev/null 2>&1; then
+            echo "::error::pnpm is required. Add ./ext/setup-node before this step."
+            exit 1
+          fi
+
           # Initialize package.json if not exists
           if [ ! -f "package.json" ]; then
-            npm init -y
+            pnpm init
           fi
 
           # Install @anthropic-ai/sdk
           if [ "$VERSION" = "latest" ]; then
-            npm install @anthropic-ai/sdk
+            pnpm add @anthropic-ai/sdk
           else
-            npm install @anthropic-ai/sdk@${VERSION}
+            pnpm add @anthropic-ai/sdk@${VERSION}
           fi
 
           # Verify installation

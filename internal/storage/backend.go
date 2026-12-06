@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// ArtifactBackend abstracts artifact storage (S3, MinIO, etc.)
+// ArtifactBackend abstracts artifact storage (S3-compatible services like Floci, AWS S3, etc.)
 type ArtifactBackend interface {
 	// Upload stores an artifact. key format: jobs/<jobID>/<name>.tar.gz
 	Upload(ctx context.Context, key string, reader io.Reader, size int64) error

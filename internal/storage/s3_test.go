@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// Test with mock S3 client or integration test against MinIO
+// Test with mock S3 client or integration test against Floci
 func TestS3Backend_UploadDownload(t *testing.T) {
 	// Skip if no S3 endpoint configured
 	if testing.Short() {
@@ -20,9 +20,9 @@ func TestS3Backend_UploadDownload(t *testing.T) {
 	backend, err := NewS3Backend(S3Config{
 		Bucket:    "test-bucket",
 		Region:    "us-east-1",
-		Endpoint:  "http://localhost:9000",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		Endpoint:  "http://localhost:4566",
+		AccessKey: "test",
+		SecretKey: "test",
 	}, zerolog.Nop())
 	if err != nil {
 		t.Fatalf("NewS3Backend: %v", err)

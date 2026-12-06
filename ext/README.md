@@ -103,7 +103,7 @@ steps:
 
 Server log và event `EVENT: {...}` nằm trong `$GITHUB_WORKSPACE/.claude-interact.log`.
 
-**Requirements:** Node.js + npm. Action tự chạy `npm ci` và `npm run build` trước khi start server.
+**Requirements:** Node.js + pnpm. Action tự chạy `pnpm install --frozen-lockfile` và `pnpm run build` trước khi start server.
 
 ---
 

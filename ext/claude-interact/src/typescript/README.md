@@ -44,9 +44,9 @@ EVENT: {"type":"file_created","path":"plans/PRD.md"}
 ## Development
 
 ```bash
-npm ci
-npm test          # node:test via tsx
-npm run typecheck
-npm run build     # tsc -> dist/
-PORT=8080 WORKSPACE_DIR=/tmp/workspace npm start
+pnpm install
+pnpm test          # node:test via tsx
+pnpm run typecheck
+pnpm run build     # tsc -> dist/
+PORT=8080 WORKSPACE_DIR=/tmp/workspace pnpm start
 ```

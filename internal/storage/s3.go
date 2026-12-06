@@ -23,7 +23,7 @@ type S3Backend struct {
 type S3Config struct {
 	Bucket    string
 	Region    string
-	Endpoint  string // empty for AWS S3, http://minio:9000 for local
+	Endpoint  string // empty for AWS S3, http://localhost:4566 for Floci
 	AccessKey string
 	SecretKey string
 }
@@ -48,7 +48,7 @@ func NewS3Backend(cfg S3Config, logger zerolog.Logger) (*S3Backend, error) {
 	if cfg.Endpoint != "" {
 		s3Opts = append(s3Opts, func(o *s3.Options) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
-			o.UsePathStyle = true // required for MinIO/RustFS
+			o.UsePathStyle = true // required for Floci and S3-compatible services
 		})
 	}
 

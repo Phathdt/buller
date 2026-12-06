@@ -1,3 +1,4 @@
+-- +goose Up
 -- Add approval-related columns to jobs table
 -- For human approval gate between planning and implementation phases
 
@@ -26,3 +27,15 @@ WHERE status = 'waiting_approval';
 CREATE INDEX IF NOT EXISTS idx_jobs_phase
 ON jobs(phase)
 WHERE status = 'running';
+
+-- +goose Down
+DROP INDEX IF EXISTS idx_jobs_phase;
+DROP INDEX IF EXISTS idx_jobs_waiting_approval;
+
+ALTER TABLE jobs
+DROP COLUMN IF EXISTS approved_at,
+DROP COLUMN IF EXISTS approved_by,
+DROP COLUMN IF EXISTS approval_required,
+DROP COLUMN IF EXISTS implementation_pr_url,
+DROP COLUMN IF EXISTS planning_artifacts,
+DROP COLUMN IF EXISTS phase;

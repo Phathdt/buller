@@ -29,14 +29,11 @@ type Config struct {
 	// Default: ./ext relative to working directory; override with BULLER_EXT_DIR.
 	ExtDir string
 
-	// JS action runtime
-	NodePath string // Override node binary path (PROWFISH_NODE_PATH)
-
 	// S3-compatible artifact storage
 	ArtifactBucket              string // default: buller-artifacts
-	ArtifactS3Endpoint          string // default: empty (AWS S3), set http://minio:9000 for local
+	ArtifactS3Endpoint          string // default: empty (AWS S3), set http://localhost:4566 for Floci
 	ArtifactS3Region            string // default: us-east-1
-	ArtifactAccessKeyID         string // AWS_ACCESS_KEY_ID or minio creds
+	ArtifactAccessKeyID         string // AWS_ACCESS_KEY_ID or Floci creds
 	ArtifactSecretAccessKey     string // AWS_SECRET_ACCESS_KEY
 	ArtifactRetentionDays       int    // default: 90
 }
@@ -58,7 +55,6 @@ func Load() *Config {
 		ActionRegistryURL:   getEnv("BULLER_ACTION_REGISTRY_URL", "https://github.com"),
 		ActionRegistryToken: getEnv("BULLER_ACTION_REGISTRY_TOKEN", ""),
 		ExtDir:              getEnv("BULLER_EXT_DIR", "./ext"),
-		NodePath:            getEnv("PROWFISH_NODE_PATH", ""),
 
 		ArtifactBucket:              getEnv("BULLER_ARTIFACT_BUCKET", "buller-artifacts"),
 		ArtifactS3Endpoint:          getEnv("BULLER_ARTIFACT_S3_ENDPOINT", ""),

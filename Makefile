@@ -1,4 +1,4 @@
-.PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs
+.PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env
 
 # Build binaries
 build:
@@ -75,10 +75,43 @@ lint:
 
 # Web development
 web-install:
-	cd web && npm install
+	cd web && pnpm install
 
 web-dev:
-	cd web && npm run dev
+	cd web && pnpm run dev
 
 web-build:
-	cd web && npm run build
+	cd web && pnpm run build
+
+# S3 / Artifact Storage Setup
+setup-env:
+	@if [ ! -f .env ]; then \
+		echo "📝 Creating .env from .env.example..."; \
+		cp .env.example .env; \
+		echo "✅ .env created. Please update with your credentials."; \
+	else \
+		echo "ℹ️  .env already exists"; \
+	fi
+
+setup-s3:
+	@echo "🚀 Setting up S3 artifact storage..."
+	@chmod +x scripts/setup-floci-s3.sh
+	@./scripts/setup-floci-s3.sh
+
+update-env-example:
+	@echo "📝 Updating .env.example..."
+	@chmod +x scripts/update-env-example.sh
+	@./scripts/update-env-example.sh
+
+# Combined setup for new developers
+setup: install setup-env
+	@echo ""
+	@echo "✅ Initial setup complete!"
+	@echo ""
+	@echo "Next steps:"
+	@echo "  1. Update .env with your database and S3 credentials"
+	@echo "  2. Run 'make dev-postgres' to start PostgreSQL"
+	@echo "  3. Run 'make migrate' to apply database migrations"
+	@echo "  4. Run 'make setup-s3' to configure S3 storage"
+	@echo "  5. Run 'make run-control' to start the control plane"
+	@echo ""

@@ -68,7 +68,7 @@ runs:
         echo "Downloading $URL"
         curl -fsSL "$URL" -o "/tmp/${TARBALL}"
 
-        # Extract into /usr/local: node/npm land in /usr/local/bin (before /usr/bin in PATH)
+        # Extract into /usr/local: node and package managers land in /usr/local/bin (before /usr/bin in PATH)
         tar -C /usr/local --strip-components=1 -xzf "/tmp/${TARBALL}"
         rm -f "/tmp/${TARBALL}"
 
@@ -85,3 +85,28 @@ runs:
         fi
         echo "Installed Node.js $ACTUAL ✓"
         echo "node-version=$ACTUAL" >> "$GITHUB_OUTPUT"
+
+    - name: Install pnpm
+      shell: sh
+      run: |
+        set -e
+
+        # Check if pnpm is already available
+        if command -v pnpm >/dev/null 2>&1; then
+          PNPM_VERSION=$(pnpm --version)
+          echo "pnpm $PNPM_VERSION already available ✓"
+          exit 0
+        fi
+
+        # Install pnpm via npm (comes with Node.js)
+        echo "Installing pnpm..."
+        npm install -g pnpm
+
+        # Verify installation
+        if ! command -v pnpm >/dev/null 2>&1; then
+          echo "::error::setup-node: pnpm installation failed"
+          exit 1
+        fi
+
+        PNPM_VERSION=$(pnpm --version)
+        echo "Installed pnpm $PNPM_VERSION ✓"

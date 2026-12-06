@@ -62,14 +62,14 @@ runs:
           echo "::error::claude-interact: Node.js is required. Add ./ext/setup-node before this step."
           exit 1
         }
-        command -v npm >/dev/null 2>&1 || {
-          echo "::error::claude-interact: npm is required. Add ./ext/setup-node before this step."
+        command -v pnpm >/dev/null 2>&1 || {
+          echo "::error::claude-interact: pnpm is required. Add ./ext/setup-node before this step."
           exit 1
         }
 
         cd "$SOURCE_DIR"
-        [ -d node_modules ] || npm ci --no-audit --no-fund
-        npm run build
+        [ -d node_modules ] || pnpm install --frozen-lockfile
+        pnpm run build
 
         export PORT
         export WORKSPACE_DIR="$ROOT"
