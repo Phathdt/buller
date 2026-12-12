@@ -111,7 +111,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: Dockerfile.web
+      dockerfile: ./web/Dockerfile
     ports:
       - "3000:80"
     depends_on:
