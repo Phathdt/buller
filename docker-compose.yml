@@ -111,7 +111,8 @@ services:
   edge-gateway:
     build:
       context: .
-      dockerfile: Dockerfile.edge
+      dockerfile: Dockerfile
+    command: ["edge"]
     ports:
       - "9090:9090"
     environment:
