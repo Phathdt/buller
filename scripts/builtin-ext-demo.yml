@@ -31,10 +31,10 @@ jobs:
       - name: Build
         run: |
           cd /workspace
-          go build -o /tmp/buller-runner ./cmd/runner
+          go build -o /tmp/buller-runner .
           echo "Build successful"
 
       - name: AI code review (non-blocking)
         run: |
-          claude -p "Briefly summarize what this Go project does based on the README and cmd/runner/main.go" \
+          claude -p "Briefly summarize what this Go project does based on the README and cmd/buller/main.go" \
             --output-format text || echo "Claude Code step skipped (no API key)"

@@ -21,7 +21,7 @@ jobs:
       - name: Build binary
         run: |
           cd /workspace
-          go build -o buller-runner ./cmd/runner
+          go build -o buller-runner .
           ls -lh buller-runner
           ./buller-runner --version || echo "Built successfully"
 

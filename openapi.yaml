@@ -57,6 +57,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/waiting-approval:
+    get:
+      tags:
+        - approvals
+      summary: List jobs waiting for approval
+      description: Get a list of jobs that are currently waiting for approval
+      operationId: getJobsWaitingApproval
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsListJobsWaitingApprovalResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
   /api/jobs/{id}:
     get:
       tags:
@@ -85,6 +105,131 @@ paths:
                 $ref: '#/components/schemas/ModelsErrorResponse'
         '404':
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/{id}/approve:
+    post:
+      tags:
+        - approvals
+      summary: Approve a job waiting for approval
+      description: Approve a job that is in waiting_approval status and resume execution
+      operationId: approveJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsApproveJobResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/{id}/artifacts:
+    get:
+      tags:
+        - Artifacts
+      summary: List all artifacts for a job
+      description: List all artifacts for a job
+      operationId: listJobArtifacts
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsListArtifactsResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/{id}/artifacts/{name}:
+    get:
+      tags:
+        - Artifacts
+      summary: Download a specific artifact
+      description: Returns a 302 redirect to presigned S3 URL or streams the artifact directly
+      operationId: downloadJobArtifact
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+        '302':
+          description: Found
+          content:
+            application/json:
+              schema:
+                type: string
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '410':
+          description: Gone
           content:
             application/json:
               schema:
@@ -165,6 +310,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/{id}/messages:
+    post:
+      tags:
+        - agent
+      summary: Send a message to an interactive agent job
+      description: Send a message to a Claude agent running in interactive mode (planning phase)
+      operationId: sendAgentMessage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelsSendMessageRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsSendMessageResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/jobs/{id}/reject:
+    post:
+      tags:
+        - approvals
+      summary: Reject a job waiting for approval
+      description: Reject a job that is in waiting_approval status and mark it as failed
+      operationId: rejectJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelsRejectJobRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsRejectJobResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
   /api/runners:
     get:
       tags:
@@ -185,8 +418,151 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/runs:
+    post:
+      tags:
+        - runs
+      summary: Create a workflow run
+      description: Parse a multi-job workflow YAML, validate the DAG, and enqueue all jobs
+      operationId: createRun
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelsCreateJobRequest'
+        required: true
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsCreateRunResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/runs/{id}:
+    get:
+      tags:
+        - runs
+      summary: Get workflow run by ID
+      description: Retrieve a workflow run and all its jobs with current status
+      operationId: getRun
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsWorkflowRunResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+  /api/runs/{id}/logs:
+    get:
+      tags:
+        - runs
+      summary: Get all logs for a workflow run
+      description: Retrieve all logs across all jobs in the run, flattened with job context
+      operationId: getRunLogs
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsGetRunLogsResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsErrorResponse'
 components:
   schemas:
+    ModelsApproveJobResponse:
+      type: object
+      properties:
+        job_id:
+          type: integer
+          format: int64
+        message:
+          type: string
+        status:
+          type: string
+    ModelsArtifactResponse:
+      type: object
+      properties:
+        created_at:
+          type: string
+        expires_at:
+          type:
+            - string
+            - 'null'
+        id:
+          type: integer
+          format: int64
+        job_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        workflow_run_id:
+          type:
+            - integer
+            - 'null'
+          format: int64
     ModelsCreateJobRequest:
       type: object
       properties:
@@ -194,6 +570,10 @@ components:
           type: object
           additionalProperties:
             type: string
+        job_name:
+          type:
+            - string
+            - 'null'
         labels:
           type: array
           items:
@@ -203,12 +583,25 @@ components:
           format: int32
         name:
           type: string
+        needs:
+          type: array
+          items:
+            type: string
         priority:
           type: integer
           format: int32
+        secrets:
+          type: object
+          additionalProperties:
+            type: string
         timeout_seconds:
           type: integer
           format: int32
+        workflow_run_id:
+          type:
+            - integer
+            - 'null'
+          format: int64
         workflow_yaml:
           type: string
     ModelsCreateJobResponse:
@@ -219,6 +612,18 @@ components:
           format: int64
         message:
           type: string
+    ModelsCreateRunResponse:
+      type: object
+      properties:
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelsRunJobInfo'
+        message:
+          type: string
+        run_id:
+          type: integer
+          format: int64
     ModelsErrorResponse:
       type: object
       properties:
@@ -231,9 +636,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ModelsJobLog'
+    ModelsGetRunLogsResponse:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelsRunLogEntry'
     ModelsJob:
       type: object
       properties:
+        agent_session_id:
+          type:
+            - string
+            - 'null'
         attempt:
           type: integer
           format: int32
@@ -242,6 +658,15 @@ components:
             - string
             - 'null'
           format: date-time
+        container_host:
+          type:
+            - string
+            - 'null'
+        container_port:
+          type:
+            - integer
+            - 'null'
+          format: int32
         created_at:
           type: string
           format: date-time
@@ -252,6 +677,10 @@ components:
         id:
           type: integer
           format: int64
+        job_name:
+          type:
+            - string
+            - 'null'
         labels:
           type: array
           items:
@@ -270,6 +699,10 @@ components:
           format: int32
         name:
           type: string
+        needs:
+          type: array
+          items:
+            type: string
         priority:
           type: integer
           format: int32
@@ -280,6 +713,10 @@ components:
         scheduled_at:
           type: string
           format: date-time
+        secrets:
+          type: object
+          additionalProperties:
+            type: string
         started_at:
           type:
             - string
@@ -290,6 +727,11 @@ components:
         timeout_seconds:
           type: integer
           format: int32
+        workflow_run_id:
+          type:
+            - integer
+            - 'null'
+          format: int64
         workflow_yaml:
           type: string
     ModelsJobLog:
@@ -310,6 +752,13 @@ components:
         timestamp:
           type: string
           format: date-time
+    ModelsListArtifactsResponse:
+      type: object
+      properties:
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelsArtifactResponse'
     ModelsListJobsResponse:
       type: object
       properties:
@@ -322,6 +771,16 @@ components:
         total:
           type: integer
           format: int64
+    ModelsListJobsWaitingApprovalResponse:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int32
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelsJob'
     ModelsListRunnersResponse:
       type: object
       properties:
@@ -334,6 +793,54 @@ components:
         total:
           type: integer
           format: int32
+    ModelsRejectJobRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+    ModelsRejectJobResponse:
+      type: object
+      properties:
+        job_id:
+          type: integer
+          format: int64
+        message:
+          type: string
+        status:
+          type: string
+    ModelsRunJobInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        job_name:
+          type: string
+        needs:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+    ModelsRunLogEntry:
+      type: object
+      properties:
+        job_id:
+          type: integer
+          format: int64
+        job_name:
+          type: string
+        line:
+          type: string
+        seq:
+          type: integer
+          format: int32
+        step:
+          type: string
+        stream:
+          type: string
+        timestamp:
+          type: string
     ModelsRunner:
       type: object
       properties:
@@ -353,5 +860,33 @@ components:
         started_at:
           type: string
           format: date-time
+        status:
+          type: string
+    ModelsSendMessageRequest:
+      type: object
+      properties:
+        message:
+          type: string
+    ModelsSendMessageResponse:
+      type: object
+      properties:
+        response:
+          type: string
+        session_id:
+          type: string
+    ModelsWorkflowRunResponse:
+      type: object
+      properties:
+        created_at:
+          type: string
+        id:
+          type: integer
+          format: int64
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelsRunJobInfo'
+        name:
+          type: string
         status:
           type: string
