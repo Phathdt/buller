@@ -31,7 +31,7 @@ jobs:
       - name: Build
         run: |
           cd /workspace
-          go build -o /tmp/buller-runner ./cmd/buller
+          go build -o /tmp/buller-runner .
           echo "Build successful"
 
       - name: AI code review (non-blocking)

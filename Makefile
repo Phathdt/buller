@@ -2,15 +2,15 @@
 
 # Build binary
 build:
-	go build -o bin/buller cmd/buller/main.go
+	go build -o bin/buller .
 
 # Run control plane locally
 run-control:
-	go run cmd/buller/main.go control
+	go run . control
 
 # Run runner locally
 run-runner:
-	go run cmd/buller/main.go runner
+	go run . runner
 
 # Run tests
 test:
@@ -34,7 +34,7 @@ sqlc-generate:
 
 # Generate OpenAPI spec
 openapi-generate:
-	go run cmd/buller/main.go control openapi-export openapi.yaml
+	go run . openapi-export -o openapi.yaml
 
 # Generate all (sqlc + openapi)
 generate-all: sqlc-generate openapi-generate
