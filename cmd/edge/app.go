@@ -10,6 +10,12 @@ import (
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/llm/gateway"
+	"github.com/phathdt/buller/internal/llm/keys"
+	"github.com/phathdt/buller/internal/llm/providers/anthropic"
+	"github.com/phathdt/buller/internal/llm/providers"
+	"github.com/phathdt/buller/internal/llm/router"
+	"github.com/phathdt/buller/internal/llm/usage"
 	"github.com/rs/zerolog"
 )
 
@@ -28,7 +34,24 @@ func Run(ctx context.Context) error {
 
 	validator := auth.NewHMACValidator([]byte(cfg.EdgeJWTSecret))
 	recorder := telemetry.NewInMemoryRecorder()
-	srv := server.New(cfg, logger, validator, recorder)
+
+	// LLM Gateway wiring: router resolves model aliases, the key store resolves
+	// provider API keys from the Edge Gateway's own environment, and the
+	// Anthropic adapter translates OpenAI-compatible requests for /v1/messages.
+	// cfg.AnthropicAPIKey is deliberately NOT forwarded into job containers.
+	modelRouter := router.New()
+	keyStore := keys.NewEnvKeyStore()
+	anthropicAdapter := anthropic.New()
+	if cfg.AnthropicBaseURL != "" {
+		anthropicAdapter = anthropic.NewWithBaseURL(cfg.AnthropicBaseURL)
+	}
+	providerSet := map[string]providers.Provider{
+		anthropicAdapter.Name(): anthropicAdapter,
+	}
+	usageRecorder := usage.NewInMemoryRecorder()
+	llmGateway := gateway.New(modelRouter, keyStore, providerSet, usageRecorder, logger)
+
+	srv := server.New(cfg, logger, validator, recorder, llmGateway)
 
 	go func() {
 		<-ctx.Done()

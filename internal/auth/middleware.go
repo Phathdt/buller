@@ -30,7 +30,13 @@ func New(v Validator) fiber.Handler {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 
+		// Store claims for Fiber handlers (Locals) and for net/http handlers
+		// mounted via the adaptor, which see the fasthttp request context.
+		// The adaptor serves the wrapped handler with r.WithContext(ctx) where
+		// ctx is the fasthttp RequestCtx, whose Value lookup reads user values,
+		// so the typed key survives the fiber -> net/http boundary.
 		c.Locals("claims", claims)
+		c.Locals(ClaimsContextKey, claims)
 		return c.Next()
 	}
 }

@@ -7,27 +7,32 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	llmgateway "github.com/phathdt/buller/internal/llm/gateway"
 	"github.com/rs/zerolog"
 )
 
 // Server wraps a Fiber app for the edge gateway.
 type Server struct {
-	app    *fiber.App
-	logger zerolog.Logger
+	app        *fiber.App
+	logger     zerolog.Logger
+	llmGateway *llmgateway.LLMGateway
 }
 
 // New constructs a Server with middleware and routes registered.
-func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder) *Server {
+// llmGateway may be nil, in which case the LLM completion route is not mounted
+// (used by unit tests that only exercise the health/auth surface).
+func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway) *Server {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 0, // no timeout for potential streaming
+		WriteTimeout: 0, // no timeout so SSE streams are never cut off mid-response
 		IdleTimeout:  60 * time.Second,
 	})
 
-	s := &Server{app: app, logger: logger}
+	s := &Server{app: app, logger: logger, llmGateway: llmGateway}
 
 	// Recovery middleware
 	app.Use(func(c fiber.Ctx) error {
@@ -88,6 +93,15 @@ func (s *Server) registerRoutes() {
 			"job_id": claims.JobID,
 		})
 	})
+
+	// LLM completions route. Mounted via the adaptor as a raw net/http handler:
+	// httputil.ReverseProxy streams SSE chunks through the fasthttpadaptor
+	// writer, which switches to SetBodyStreamWriter on Flush() and therefore
+	// bypasses Fiber's response buffering. Claims are read from r.Context()
+	// (fasthttp user values set by the auth middleware under ClaimsContextKey).
+	if s.llmGateway != nil {
+		s.app.Post("/v1/chat/completions", adaptor.HTTPHandler(s.llmGateway))
+	}
 }
 
 // Start begins listening on the given port. It blocks until the server stops.

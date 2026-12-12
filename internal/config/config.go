@@ -40,6 +40,10 @@ type Config struct {
 	// Edge Gateway
 	EdgePort      string // EDGE_PORT, default "9090"
 	EdgeJWTSecret string // EDGE_JWT_SECRET, required (validated in cmd/edge/app.go)
+
+	// LLM Gateway
+	AnthropicAPIKey string // ANTHROPIC_API_KEY — only present in Edge Gateway env, never injected into job containers
+	AnthropicBaseURL string // ANTHROPIC_BASE_URL, optional override for the upstream base URL
 }
 
 // Load reads configuration from environment variables
@@ -69,6 +73,9 @@ func Load() *Config {
 
 		EdgePort:      getEnv("EDGE_PORT", "9090"),
 		EdgeJWTSecret: getEnv("EDGE_JWT_SECRET", ""),
+
+		AnthropicAPIKey:  getEnv("ANTHROPIC_API_KEY", ""),
+		AnthropicBaseURL: getEnv("ANTHROPIC_BASE_URL", ""),
 	}
 }
 
