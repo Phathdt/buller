@@ -108,6 +108,20 @@ services:
     networks:
       - buller-network
 
+  edge-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["edge"]
+    ports:
+      - "9090:9090"
+    environment:
+      EDGE_PORT: "9090"
+      EDGE_JWT_SECRET: "${EDGE_JWT_SECRET:?set EDGE_JWT_SECRET in your environment or .env file}"
+    restart: unless-stopped
+    networks:
+      - buller-network
+
   web:
     build:
       context: .

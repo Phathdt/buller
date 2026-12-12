@@ -36,6 +36,10 @@ type Config struct {
 	ArtifactAccessKeyID         string // AWS_ACCESS_KEY_ID or Floci creds
 	ArtifactSecretAccessKey     string // AWS_SECRET_ACCESS_KEY
 	ArtifactRetentionDays       int    // default: 90
+
+	// Edge Gateway
+	EdgePort      string // EDGE_PORT, default "9090"
+	EdgeJWTSecret string // EDGE_JWT_SECRET, required (validated in cmd/edge/app.go)
 }
 
 // Load reads configuration from environment variables
@@ -62,6 +66,9 @@ func Load() *Config {
 		ArtifactAccessKeyID:         getEnv("BULLER_ARTIFACT_ACCESS_KEY_ID", getEnv("AWS_ACCESS_KEY_ID", "")),
 		ArtifactSecretAccessKey:     getEnv("BULLER_ARTIFACT_SECRET_ACCESS_KEY", getEnv("AWS_SECRET_ACCESS_KEY", "")),
 		ArtifactRetentionDays:       int(getEnvInt("BULLER_ARTIFACT_RETENTION_DAYS", 90)),
+
+		EdgePort:      getEnv("EDGE_PORT", "9090"),
+		EdgeJWTSecret: getEnv("EDGE_JWT_SECRET", ""),
 	}
 }
 

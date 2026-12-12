@@ -1,4 +1,10 @@
-.PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env lefthook-install lefthook-uninstall
+.PHONY: build run-control run-runner run-edge test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env lefthook-install lefthook-uninstall
+
+# Load .env if it exists
+ifneq (,$(wildcard .env))
+  include .env
+  export
+endif
 
 # Build binary
 build:
@@ -11,6 +17,10 @@ run-control:
 # Run runner locally
 run-runner:
 	go run . runner
+
+# Run edge gateway locally
+run-edge:
+	go run . edge
 
 # Run tests
 test:

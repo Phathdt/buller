@@ -17,6 +17,7 @@ func main() {
 		Commands: []*cli.Command{
 			bullercli.ControlCommand,
 			bullercli.RunnerCommand,
+			bullercli.EdgeCommand,
 			bullercli.OpenapiCommand,
 		},
 	}

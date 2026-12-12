@@ -123,10 +123,12 @@ Responsibilities:
 - Manage organizations, projects, and jobs.
 - Manage provider configurations and project-level integrations.
 - Define which integrations are available to a job.
-- Create or authorize execution access grants.
+- Issue short-lived execution tokens when dispatching jobs, encoding the allowed providers and scoped identity into each token.
 - Persist configuration and policy metadata in PostgreSQL.
 
 The Control Plane does not proxy LLM requests or MCP tool calls.
+
+The Control Plane must not be on the critical path of individual LLM or MCP requests at runtime. Configuration consumed by Edge Gateway is delivered through token claims and periodic sync, not through per-request lookups.
 
 #### Runner
 
@@ -137,7 +139,7 @@ Responsibilities:
 - Claim jobs.
 - Select and invoke the appropriate execution backend.
 - Provision the execution environment.
-- Supply execution configuration and a scoped identity.
+- Supply the Edge Gateway endpoint URL and a short-lived execution token to the workload at startup.
 - Track execution state and report results to the Control Plane.
 
 The Runner must not contain provider-specific LLM or MCP integration logic.
@@ -157,25 +159,28 @@ Examples of potential implementations:
 
 The Backend Interface is not responsible for implementing LLM or MCP protocols.
 
-It only needs to make the Edge Gateway endpoint and execution identity available to the workload.
+It only needs to make the Edge Gateway endpoint and the execution token available to the workload as environment variables.
 
 #### Edge Gateway
 
-Owns external provider connectivity and access enforcement.
+Acts as the data plane for all external provider connectivity. It is autonomous at runtime and does not call back to the Control Plane on the hot path.
 
 Responsibilities:
 
-- Authenticate execution requests.
-- Validate execution identity and access grants.
+- Validate and authenticate execution tokens.
+- Resolve authorization from token claims without a runtime Control Plane call.
 - Route LLM requests to configured providers.
 - Expose MCP tools through a centralized MCP endpoint.
-- Resolve provider credentials securely.
+- Resolve provider credentials from its own credential store.
 - Enforce provider and tool-level authorization.
 - Apply rate limits and request timeouts.
 - Record usage, cost metadata, and audit events.
 - Normalize provider errors where appropriate.
+- Periodically sync provider configuration from the Control Plane and cache it locally (Redis or in-memory).
 
 Edge Gateway must not own job scheduling, job lifecycle, or execution environment provisioning.
+
+Edge Gateway must not become a second source of truth for organizations, projects, or jobs. Configuration sync is read-only from the Control Plane.
 
 ### 2.3 LLM Gateway
 
@@ -280,7 +285,65 @@ slack__send_message
 
 The gateway maps the public tool name to the corresponding upstream provider and tool name.
 
-### 2.5 Deployment model
+### 2.5 LLM Gateway implementation approach
+
+LLM Gateway is implemented as a thin reverse proxy in Go, not as a separate process or external proxy service.
+
+The core request path is:
+
+1. Receive OpenAI-compatible request from execution environment.
+2. Validate execution token; extract `allowed_providers` and `tool_permissions` claims.
+3. Resolve provider and model from model alias config (loaded from local cache).
+4. Swap the `Authorization` header for the provider credential held inside Edge Gateway.
+5. Rewrite the upstream base URL to the target provider.
+6. Stream the response back using `net/http` with chunked transfer; do not buffer.
+7. Record usage metadata from the response.
+
+Keeping this in-process means the enforcement layer (token validation, `allowed_providers` check, audit logging) shares the same code path as the proxying, with no additional network hop between them.
+
+#### Streaming
+
+Streaming is two-hop: container → Edge Gateway → LLM provider. Each hop is a live SSE connection; chunks are flushed downstream as they arrive and are never buffered in full.
+
+```
+Container ──SSE──> Edge Gateway ──SSE──> LLM Provider
+          <──SSE──              <──SSE──
+```
+
+Implementation notes:
+
+- The HTTP server must not set a write timeout on streaming connections. The Control Plane already does this (`WriteTimeout: 0`); Edge Gateway must follow the same config.
+- Fiber v3 wraps fasthttp, which buffers responses by default. The streaming handler must bypass this by using `c.Context().Response.SetBodyStreamWriter()` or by mounting a raw `net/http` handler for the LLM proxy path.
+- `httputil.ReverseProxy` propagates cancellation automatically via `request.Context()`: if the container drops the connection mid-stream, the upstream request to the LLM provider is cancelled, stopping token consumption immediately.
+
+#### Libraries
+
+| Concern | Library | Notes |
+|---|---|---|
+| HTTP reverse proxy + streaming | `net/http` stdlib `httputil.ReverseProxy` | Handles SSE, chunked transfer, cancellation propagation natively |
+| JWT validation | `github.com/golang-jwt/jwt/v5` | Widely used, well-maintained; parses and validates HS256/RS256 tokens |
+| Anthropic API client | `github.com/anthropics/anthropic-sdk-go` | Official Go SDK; supports `BaseURL` override for compatible endpoints |
+| OpenAI API client | `github.com/sashabaranov/go-openai` | De-facto standard Go client; supports `BaseURL` override for compatible endpoints |
+| Rate limiting | `golang.org/x/time/rate` | stdlib-adjacent token bucket; already an indirect dependency via `golang.org/x/time` |
+
+Both SDKs support a configurable `BaseURL`. Provider config in Edge Gateway stores a `base_url` field alongside the credential. When `base_url` is set, the SDK directs all requests there instead of the default upstream. This allows routing through any OpenAI-compatible endpoint (such as 9router) without a separate adapter — the same Anthropic or OpenAI SDK instance is used, only the base URL and credential differ.
+
+Example provider config shape:
+
+```text
+provider:
+  type: anthropic          # selects the SDK
+  base_url: https://9router.example  # overrides default api.anthropic.com
+  credential: <resolved from Edge Gateway credential store>
+```
+
+A provider with no `base_url` set uses the SDK default endpoint directly.
+
+#### Why not LiteLLM Proxy
+
+Using LiteLLM Proxy as the LLM backend was considered and rejected. LiteLLM covers provider adapters and model routing well, but the enforcement layer required by this ADR (token-based `allowed_providers`, `tool_permissions`, Vyrak audit log format, config sync from Control Plane) has no equivalent in LiteLLM. Adding it would require a wrapper service in front of LiteLLM, resulting in two services to operate with a glue layer of unclear ownership. See Alternative E in Section 6.
+
+### 2.6 Deployment model
 
 Initially, deploy Edge Gateway as a single service.
 
@@ -294,6 +357,7 @@ edge-gateway/
     ├── auth/
     ├── security/
     ├── credentials/
+    ├── sync/
     ├── llm/
     │   ├── gateway/
     │   ├── router/
@@ -321,18 +385,20 @@ Security is a primary reason for introducing Edge Gateway.
 
 ### 3.1 Execution identity
 
-Every execution environment must authenticate when accessing Edge Gateway.
+Every execution environment must authenticate when accessing Edge Gateway using a short-lived token issued by the Control Plane at job dispatch time.
 
-The identity must be scoped to a specific execution context and include, at minimum:
+The token must be scoped to a specific execution context and include, at minimum:
 
 - Organization ID.
 - Project ID.
 - Job or execution ID.
+- List of allowed provider aliases for this execution.
+- Tool permission level per provider (`read` by default; explicit `write` grant required for mutating operations).
 - Expiration.
 - Audience identifying Edge Gateway.
 - Unique token identifier.
 
-Use short-lived credentials.
+The allowed providers claim and tool permission level make the token self-contained for authorization. Edge Gateway validates both without calling back to the Control Plane on each request.
 
 A token must not grant unrestricted access to all providers configured for an organization.
 
@@ -376,6 +442,20 @@ Where the execution infrastructure supports it, restrict outbound network access
 
 Edge Gateway must validate upstream endpoints and protect against SSRF, private network access, and cloud metadata endpoint access.
 
+### 3.5 Containment of hijacked executions
+
+An agent runtime may read untrusted content (repository files, issue bodies, external pages) that carries injected instructions. The system must assume such content can instruct the runtime to read secrets, scan the filesystem, or exfiltrate data. Containment is enforced by infrastructure, not by trusting the model.
+
+Measures:
+
+- Execution containers must have no direct outbound internet access. All egress goes through Edge Gateway (enforced with container network policy, firewall rules, or an egress proxy).
+- Edge Gateway enforces an allowlist of permitted upstream endpoints per execution context. Requests to endpoints outside the allowlist are rejected at the network layer, so exfiltration attempts such as posting data to an attacker-controlled domain cannot leave the execution boundary.
+- Secrets must not exist as files inside the container. Provider credentials live only in Edge Gateway; execution tokens are injected as environment variables by the Runner; the container filesystem contains no `.env` files, private keys, or credential material to read.
+- Tool permissions default to read-only. Write operations (`github__create_pull_request`, `slack__send_message`, destructive repository actions) require an explicit grant in the execution token.
+- Edge Gateway records the full payload of every tool call. Unusual patterns (high request volume, unexpected tool arguments, calls to non-configured endpoints) are flagged for audit and can trigger rate-limit throttling.
+
+Residual risk: if sensitive data ever enters an execution container, a hijacked runtime can embed it in LLM prompts or responses, which Edge Gateway cannot fully inspect. The primary mitigation is keeping secret material out of execution environments entirely, so there is nothing to exfiltrate.
+
 ## 4. Data Ownership
 
 | Data | Owner |
@@ -384,17 +464,18 @@ Edge Gateway must validate upstream endpoints and protect against SSRF, private 
 | Jobs and job lifecycle | Control Plane |
 | Execution state | Control Plane / Runner |
 | Execution backend configuration | Runner / Backend Interface |
-| Provider configuration | Control Plane |
-| Project integration bindings | Control Plane |
-| Provider credentials | Credential storage / Credential Manager |
+| Provider configuration | Control Plane (PostgreSQL) |
+| Project integration bindings | Control Plane (PostgreSQL) |
+| Provider credentials | Edge Gateway credential store |
+| Runtime configuration cache | Edge Gateway (Redis or in-memory) |
 | Provider routing | Edge Gateway |
 | LLM usage metadata | Edge Gateway |
 | MCP tool execution audit | Edge Gateway |
-| Execution-scoped authorization | Control Plane grants, enforced by Edge Gateway |
+| Execution-scoped authorization | Encoded in token by Control Plane, enforced by Edge Gateway |
 
 PostgreSQL remains the primary source of truth for persistent configuration and business data.
 
-Edge Gateway may use Redis or another cache for runtime configuration, authorization grants, provider metadata, and rate limiting.
+Edge Gateway maintains a local cache of provider configuration and project integration bindings, refreshed from the Control Plane periodically. This cache is a read-only copy, not an authoritative store. Provider credentials are held exclusively in Edge Gateway's own credential store and are never sourced from the Control Plane at request time.
 
 The gateway must not become a second source of truth for organizations, projects, or jobs.
 
@@ -407,25 +488,20 @@ The gateway must not become a second source of truth for organizations, projects
 | LLM Gateway | HTTP, compatible LLM API | Model requests |
 | MCP Gateway | MCP Streamable HTTP | Tool discovery and execution |
 
-The execution environment should receive the gateway URL and short-lived execution credentials through its runtime configuration.
-
-Example:
+The execution environment receives the gateway URL and a single short-lived execution token from the Runner at job startup, injected as environment variables.
 
 ```text
-LLM_BASE_URL=https://edge.vyrak.example/v1
-LLM_API_KEY=<short-lived-execution-token>
-
-MCP_SERVER_URL=https://edge.vyrak.example/mcp
-MCP_AUTH_TOKEN=<short-lived-execution-token>
+EDGE_GATEWAY_URL=https://edge.vyrak.example
+EDGE_JWT=<short-lived-execution-token>
 ```
 
-The actual authentication mechanism may differ between LLM and MCP clients, but both must resolve to the same execution identity and authorization context.
+Client libraries that require their own env var conventions (e.g. an SDK that reads `OPENAI_API_KEY`) map to `EDGE_JWT` at configuration time. The token value is the same; only the variable name differs per client. No separate token is issued for LLM vs MCP — both entry points validate the same JWT and derive authorization from the same claims.
+
+The token encodes the execution identity and the list of allowed providers. Edge Gateway validates the token and resolves authorization from its claims. The Control Plane is not on the critical path of these requests.
 
 ### Control Plane-facing interfaces
 
-Control Plane manages provider configuration and integration bindings through management APIs.
-
-Potential API groups:
+The Control Plane owns and manages provider configuration and project integration bindings. These management APIs are exposed on the Control Plane, not on Edge Gateway.
 
 ```text
 /api/v1/llm/providers
@@ -435,9 +511,9 @@ Potential API groups:
 /api/v1/projects/{project_id}/mcp-bindings
 ```
 
-These are management APIs, not execution-facing provider APIs.
+These are management APIs for administrative configuration. Edge Gateway periodically syncs this configuration into its local cache. The sync is read-only and unidirectional: Control Plane → Edge Gateway cache.
 
-The Edge Gateway should consume configuration through an explicitly defined integration boundary. It should not directly modify Control Plane business entities.
+Edge Gateway must not modify Control Plane business entities.
 
 ## 6. Alternatives Considered
 
@@ -488,6 +564,37 @@ Disadvantages:
 - Edge Gateway becomes a critical infrastructure dependency.
 - Requires careful isolation between modules.
 - Must be designed for availability and horizontal scaling.
+
+### Alternative D: Management APIs on Edge Gateway, Control Plane calls Edge Gateway to register bindings
+
+**Rejected.**
+
+Advantages:
+- Edge Gateway fully owns its configuration surface.
+
+Disadvantages:
+- Control Plane must know the Edge Gateway URL and call it to register bindings, introducing coupling in the wrong direction.
+- Two independent services each managing parts of provider configuration makes the system harder to reason about.
+- Configuration ownership is split from the system of record (PostgreSQL on Control Plane), creating two authoritative stores.
+
+The preferred approach is to keep configuration ownership in the Control Plane and have Edge Gateway consume it as a cache (Alternative C with token-based runtime authorization).
+
+### Alternative E: Use LiteLLM Proxy as the LLM backend
+
+**Rejected.**
+
+Advantages:
+- Provider adapters (Anthropic, OpenAI, Gemini, Bedrock, and others) are available out of the box.
+- Model routing, usage tracking, and virtual keys are built in.
+- Reduces initial implementation time for Phase 2.
+
+Disadvantages:
+- LiteLLM is a Python service. Adding it introduces a second language runtime to operate alongside the Go service.
+- The enforcement layer required by this ADR — token-based `allowed_providers` check, `tool_permissions` per provider, Vyrak-format audit log, config sync from Control Plane — has no equivalent in LiteLLM. It would need to be added as a wrapper service in front of LiteLLM.
+- Two services (wrapper + LiteLLM) with a glue layer between them increases operational complexity and creates unclear ownership for the enforcement logic.
+- LiteLLM's internal PostgreSQL and virtual key management would duplicate config already owned by the Control Plane.
+
+The preferred approach is a thin Go reverse proxy within Edge Gateway using `net/http` stdlib and official provider SDKs. See Section 2.5 for the library selection.
 
 ## 7. Consequences
 
@@ -573,9 +680,10 @@ Implementation should be incremental. The first milestone should establish the g
 
 ### Phase 4: Integration and Production Readiness
 
-- Integrate Edge Gateway configuration with Control Plane.
-- Implement project-level provider bindings.
-- Add credential storage integration.
+- Implement Control Plane management APIs for provider configuration and project bindings.
+- Implement Edge Gateway config sync from Control Plane (periodic pull or push-on-change).
+- Update Runner to issue short-lived execution tokens that encode allowed provider aliases at job dispatch.
+- Add credential storage integration on Edge Gateway.
 - Add audit and usage persistence.
 - Add rate limiting and request limits.
 - Add cancellation, timeout, and failure handling.
@@ -583,7 +691,8 @@ Implementation should be incremental. The first milestone should establish the g
 - Load test concurrent LLM and MCP requests.
 
 **Acceptance criteria:**
-- Provider configuration is managed centrally.
+- Provider configuration is managed through Control Plane APIs and reflected in Edge Gateway without a service restart.
+- Runner issues tokens containing the allowed provider list; Edge Gateway enforces it without calling the Control Plane at request time.
 - Access is scoped to the correct organization, project, and execution.
 - Gateway can handle concurrent executions without cross-tenant data leakage.
 - Operational metrics and audit records are available.
@@ -614,8 +723,8 @@ Edge Gateway will initially be deployed as one service with two independent logi
 1. **LLM Gateway** — centralized model access and routing.
 2. **MCP Gateway** — centralized tool discovery and execution.
 
-Control Plane remains responsible for configuration and business-level access management. Runner remains responsible for job orchestration and execution. Backend Interface remains responsible for environment-specific execution.
+Control Plane remains responsible for configuration and business-level access management. It issues short-lived execution tokens at job dispatch time that encode the allowed providers for that execution. Runner remains responsible for job orchestration and execution, and delivers the token and gateway URL to the workload at startup. Backend Interface remains responsible for environment-specific execution.
 
-All provider credentials and external provider connections are managed inside Edge Gateway, not inside execution environments.
+All provider credentials and external provider connections are managed inside Edge Gateway, not inside execution environments. Edge Gateway is autonomous at runtime: it validates tokens locally and resolves provider configuration from its own cache, so the Control Plane is not on the critical path of individual LLM or MCP requests.
 
 This decision establishes a stable integration boundary while keeping the existing execution architecture simple and extensible.

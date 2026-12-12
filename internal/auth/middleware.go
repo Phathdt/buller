@@ -1,0 +1,36 @@
+package auth
+
+import (
+	"strings"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// New returns a Fiber middleware that validates Bearer tokens on all routes
+// except /health and /ready. Requests missing a valid token receive a 401.
+func New(v Validator) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		path := c.Path()
+		if path == "/health" || path == "/ready" {
+			return c.Next()
+		}
+
+		authHeader := c.Get(fiber.HeaderAuthorization)
+		if !strings.HasPrefix(authHeader, "Bearer ") {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+
+		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+		if tokenString == "" {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+
+		claims, err := v.Validate(tokenString)
+		if err != nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+
+		c.Locals("claims", claims)
+		return c.Next()
+	}
+}
