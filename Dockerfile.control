@@ -11,7 +11,7 @@ RUN go mod download
 COPY . .
 
 # Build binary
-RUN CGO_ENABLED=0 GOOS=linux go build -o /app/control-plane cmd/control-plane/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/control-plane cmd/buller/main.go
 
 # Runtime stage
 FROM alpine:latest
@@ -25,4 +25,4 @@ COPY --from=builder /app/control-plane .
 
 EXPOSE 8080
 
-CMD ["./control-plane"]
+CMD ["./control-plane", "control"]

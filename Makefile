@@ -1,17 +1,16 @@
 .PHONY: build run-control run-runner test migrate migrate-up migrate-down migrate-status clean docker-build docker-up docker-down docker-logs setup-s3 setup-env lefthook-install lefthook-uninstall
 
-# Build binaries
+# Build binary
 build:
-	go build -o bin/control-plane cmd/control-plane/main.go
-	go build -o bin/runner cmd/runner/main.go
+	go build -o bin/buller cmd/buller/main.go
 
 # Run control plane locally
 run-control:
-	go run cmd/control-plane/main.go
+	go run cmd/buller/main.go control
 
 # Run runner locally
 run-runner:
-	go run cmd/runner/main.go
+	go run cmd/buller/main.go runner
 
 # Run tests
 test:
@@ -35,7 +34,7 @@ sqlc-generate:
 
 # Generate OpenAPI spec
 openapi-generate:
-	go run cmd/control-plane/main.go openapi-export openapi.yaml
+	go run cmd/buller/main.go control openapi-export openapi.yaml
 
 # Generate all (sqlc + openapi)
 generate-all: sqlc-generate openapi-generate
