@@ -353,8 +353,7 @@ buller/
 ├── web/                  # React frontend
 ├── examples/             # Example YAML workflows
 ├── docker-compose.yml    # Full stack deployment
-├── Dockerfile.control    # Control Plane image
-├── Dockerfile.runner     # Runner image
+├── Dockerfile            # Unified Buller binary image (control/runner)
 ├── Dockerfile.web        # Web UI image
 └── Makefile             # Development commands
 ```
