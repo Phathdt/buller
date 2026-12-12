@@ -12,6 +12,8 @@ import (
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
 	llmgateway "github.com/phathdt/buller/internal/llm/gateway"
+	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
+	"github.com/phathdt/buller/internal/security"
 	"github.com/rs/zerolog"
 )
 
@@ -20,19 +22,21 @@ type Server struct {
 	app        *fiber.App
 	logger     zerolog.Logger
 	llmGateway *llmgateway.LLMGateway
+	mcpGateway *mcpgateway.MCPGateway
 }
 
 // New constructs a Server with middleware and routes registered.
-// llmGateway may be nil, in which case the LLM completion route is not mounted
-// (used by unit tests that only exercise the health/auth surface).
-func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway) *Server {
+// llmGateway and mcpGateway may each be nil, in which case the corresponding
+// route is not mounted (used by unit tests that only exercise the health/auth
+// surface). limiter may be nil to skip rate limiting.
+func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter) *Server {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // no timeout so SSE streams are never cut off mid-response
 		IdleTimeout:  60 * time.Second,
 	})
 
-	s := &Server{app: app, logger: logger, llmGateway: llmGateway}
+	s := &Server{app: app, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway}
 
 	// Recovery middleware
 	app.Use(func(c fiber.Ctx) error {
@@ -70,6 +74,23 @@ func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, re
 	// Auth middleware (skips /health and /ready internally)
 	app.Use(auth.New(validator))
 
+	// Rate limiter middleware: enforce per-jti token bucket.
+	// Claims are available via c.Locals after the auth middleware runs.
+	// Requests without claims (health/ready) pass through — auth middleware
+	// has already rejected everything else.
+	if limiter != nil {
+		app.Use(func(c fiber.Ctx) error {
+			claims, ok := c.Locals("claims").(*auth.ExecutionClaims)
+			if !ok || claims == nil {
+				return c.Next()
+			}
+			if !limiter.Allow(claims.ID, claims.ExpiresAt.Time) {
+				return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "rate limit exceeded"})
+			}
+			return c.Next()
+		})
+	}
+
 	s.registerRoutes()
 	return s
 }
@@ -101,6 +122,14 @@ func (s *Server) registerRoutes() {
 	// (fasthttp user values set by the auth middleware under ClaimsContextKey).
 	if s.llmGateway != nil {
 		s.app.Post("/v1/chat/completions", adaptor.HTTPHandler(s.llmGateway))
+	}
+
+	// MCP endpoint. Mounted via the adaptor as a raw net/http handler so the
+	// gateway can read claims from r.Context() the same way the LLM gateway
+	// does (fasthttp user values set by the auth middleware under
+	// ClaimsContextKey).
+	if s.mcpGateway != nil {
+		s.app.Post("/mcp", adaptor.HTTPHandler(s.mcpGateway))
 	}
 }
 

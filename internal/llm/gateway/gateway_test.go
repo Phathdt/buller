@@ -17,6 +17,7 @@ import (
 	"github.com/phathdt/buller/internal/llm/providers"
 	"github.com/phathdt/buller/internal/llm/router"
 	"github.com/phathdt/buller/internal/llm/usage"
+	"github.com/phathdt/buller/internal/security"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -95,11 +96,18 @@ func requestWithClaims(t *testing.T, body string, claims *auth.ExecutionClaims) 
 
 func buildGateway(t *testing.T, upstream *httptest.Server, rec usage.Recorder) *gateway.LLMGateway {
 	t.Helper()
+	return buildGatewaySecured(t, upstream, rec, nil, nil)
+}
+
+// buildGatewaySecured builds a gateway with an optional SSRF guard and audit
+// logger so tests can exercise the security hooks.
+func buildGatewaySecured(t *testing.T, upstream *httptest.Server, rec usage.Recorder, ssrf *security.SSRFGuard, auditor security.AuditLogger) *gateway.LLMGateway {
+	t.Helper()
 	r := router.New()
 	ks := &stubKeyStore{keys: map[string]string{"anthropic": "sk-test"}}
 	prov := &stubProvider{name: "anthropic", upstreamURL: upstream.URL}
 	provs := map[string]providers.Provider{"anthropic": prov}
-	return gateway.New(r, ks, provs, rec, zerolog.Nop())
+	return gateway.New(r, ks, provs, rec, ssrf, auditor, zerolog.Nop())
 }
 
 // --- tests ---
@@ -260,4 +268,89 @@ func TestGateway_ErrorBodyIsJSON(t *testing.T) {
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 	require.Contains(t, out, "error")
+}
+
+// upstream := httptest server binds 127.0.0.1, so a strict SSRFGuard must
+// block the proxied request entirely.
+func TestGateway_SSRFBlocked_UpstreamNotCalled(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("upstream must not be called when the SSRF guard blocks the request")
+	}))
+	defer upstream.Close()
+
+	auditor := security.NewInMemoryAuditLog()
+	ssrf := &security.SSRFGuard{}
+	gw := buildGatewaySecured(t, upstream, usage.NewInMemoryRecorder(), ssrf, auditor)
+
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+	r := requestWithClaims(t, body, makeClaims([]string{"anthropic"}))
+	w := httptest.NewRecorder()
+
+	gw.ServeHTTP(w, r)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Contains(t, w.Body.String(), "upstream not allowed")
+
+	events := auditor.Events()
+	require.Len(t, events, 1)
+	require.True(t, events[0].Blocked)
+	require.Equal(t, "ssrf_blocked", events[0].BlockReason)
+	require.Equal(t, "llm", events[0].RequestType)
+}
+
+// With AllowLocalhost (dev/test flag) the loopback upstream is permitted and
+// the audit trail records a successful, unblocked event.
+func TestGateway_AllowLocalhost_ProxiesAndAudits(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg-2"}`))
+	}))
+	defer upstream.Close()
+
+	auditor := security.NewInMemoryAuditLog()
+	ssrf := &security.SSRFGuard{AllowLocalhost: true}
+	gw := buildGatewaySecured(t, upstream, usage.NewInMemoryRecorder(), ssrf, auditor)
+
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+	r := requestWithClaims(t, body, makeClaims([]string{"anthropic"}))
+	w := httptest.NewRecorder()
+
+	gw.ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	events := auditor.Events()
+	require.Len(t, events, 1)
+	require.False(t, events[0].Blocked)
+	require.Equal(t, "anthropic", events[0].Provider)
+	require.Equal(t, "job-1", events[0].JobID)
+	require.Equal(t, http.StatusOK, events[0].StatusCode)
+	require.NotEmpty(t, events[0].TraceID)
+
+	// Every proxied response carries the generated trace id.
+	require.NotEmpty(t, w.Header().Get("X-Trace-ID"))
+}
+
+func TestGateway_AuditEventNeverCarriesAPIKey(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer upstream.Close()
+
+	auditor := security.NewInMemoryAuditLog()
+	ssrf := &security.SSRFGuard{AllowLocalhost: true}
+	gw := buildGatewaySecured(t, upstream, usage.NewInMemoryRecorder(), ssrf, auditor)
+
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+	r := requestWithClaims(t, body, makeClaims([]string{"anthropic"}))
+	w := httptest.NewRecorder()
+
+	gw.ServeHTTP(w, r)
+
+	events := auditor.Events()
+	require.NotEmpty(t, events)
+	for _, ev := range events {
+		// No audit field may carry the upstream API key or request body.
+		require.NotContains(t, ev.Provider, "sk-test")
+		require.NotContains(t, ev.Model, "sk-test")
+		require.NotContains(t, ev.TraceID, "sk-test")
+		require.NotContains(t, ev.JobID, "sk-test")
+		require.Equal(t, "claude-sonnet-5-5", ev.Model)
+	}
 }

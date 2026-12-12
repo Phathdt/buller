@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,11 @@ import (
 	"github.com/phathdt/buller/internal/llm/providers"
 	"github.com/phathdt/buller/internal/llm/router"
 	"github.com/phathdt/buller/internal/llm/usage"
+	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
+	"github.com/phathdt/buller/internal/mcp/protocol"
+	mcpproviders "github.com/phathdt/buller/internal/mcp/providers"
+	"github.com/phathdt/buller/internal/mcp/registry"
+	"github.com/phathdt/buller/internal/security"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -68,8 +74,8 @@ func buildServerWithGateway(t *testing.T, upstream *httptest.Server, rec *usage.
 	})
 	ks := &serverStubKeyStore{m: map[string]string{"anthropic": "sk-srv-test"}}
 	prov := &serverStubProvider{baseURL: upstream.URL}
-	gw := llmgateway.New(r, ks, map[string]providers.Provider{prov.Name(): prov}, rec, logger)
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw)
+	gw := llmgateway.New(r, ks, map[string]providers.Provider{prov.Name(): prov}, rec, nil, nil, logger)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil)
 }
 
 // signedExecTokenWithProviders creates a JWT whose AllowedProviders field
@@ -96,8 +102,8 @@ func newTestServer(t *testing.T) *server.Server {
 	logger := zerolog.New(io.Discard)
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
-	// llmGateway is nil — tests only exercise health/auth routes.
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil)
+	// llmGateway and mcpGateway are nil — tests only exercise health/auth routes.
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil)
 }
 
 func signedExecToken(t *testing.T) string {
@@ -226,3 +232,180 @@ func TestServer_ChatCompletionsProviderNotAllowed(t *testing.T) {
 	require.Contains(t, string(body), "provider not allowed")
 	require.Empty(t, rec.Records())
 }
+
+// serverStubMCPProvider satisfies mcpproviders.MCPProvider for server-level
+// MCP gateway tests.
+type serverStubMCPProvider struct{}
+
+func (p *serverStubMCPProvider) Name() string { return "github" }
+func (p *serverStubMCPProvider) ListTools(_ context.Context) ([]protocol.Tool, error) {
+	return []protocol.Tool{{Name: "get_file_contents", Description: "read a file"}}, nil
+}
+func (p *serverStubMCPProvider) CallTool(_ context.Context, toolName string, _ map[string]any) (any, error) {
+	return protocol.CallToolResult{
+		Content: []protocol.ContentBlock{{Type: "text", Text: "ok " + toolName}},
+	}, nil
+}
+
+// buildServerWithMCPGateway wires a minimal MCP gateway (stub provider, no LLM
+// gateway) and returns a Server for route-level integration tests.
+func buildServerWithMCPGateway(t *testing.T) *server.Server {
+	t.Helper()
+	logger := zerolog.New(io.Discard)
+	cfg := &config.Config{}
+	v := auth.NewHMACValidator([]byte(serverTestSecret))
+
+	prov := &serverStubMCPProvider{}
+	reg := registry.New()
+	tools, _ := prov.ListTools(context.Background())
+	reg.Register("github", tools)
+	mcpGW := mcpgateway.New(reg, map[string]mcpproviders.MCPProvider{"github": prov}, nil, nil, logger)
+
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil)
+}
+
+// buildServerWithRateLimiter wires a Server with a strict per-jti limiter so
+// tests can assert the 429 path end to end.
+func buildServerWithRateLimiter(t *testing.T) *server.Server {
+	t.Helper()
+	logger := zerolog.New(io.Discard)
+	cfg := &config.Config{}
+	v := auth.NewHMACValidator([]byte(serverTestSecret))
+	limiter := security.NewTokenBucketLimiter(0, 1) // one request per jti, no refill
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter)
+}
+
+func TestServer_RateLimit_Returns429AfterBurst(t *testing.T) {
+	s := buildServerWithRateLimiter(t)
+	token := signedExecToken(t)
+
+	first := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	first.Header.Set(fiber.HeaderAuthorization, "Bearer "+token)
+	resp, err := s.Test(first)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	second := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	second.Header.Set(fiber.HeaderAuthorization, "Bearer "+token)
+	resp2, err := s.Test(second)
+	require.NoError(t, err)
+	defer resp2.Body.Close()
+	require.Equal(t, http.StatusTooManyRequests, resp2.StatusCode)
+
+	body, err := io.ReadAll(resp2.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "rate limit exceeded")
+}
+
+func TestServer_RateLimit_IndependentTokensNotThrottled(t *testing.T) {
+	s := buildServerWithRateLimiter(t)
+
+	// Same jti exhausts its bucket.
+	for range 2 {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.Header.Set(fiber.HeaderAuthorization, "Bearer "+signedExecToken(t))
+		resp, err := s.Test(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+	}
+
+	// A token with a different jti still passes — it has its own bucket.
+	claims := &auth.ExecutionClaims{
+		OrgID: "org-9",
+		JobID: "job-9",
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        "jti-other",
+			Audience:  jwt.ClaimStrings{auth.EdgeAudience},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(serverTestSecret))
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req.Header.Set(fiber.HeaderAuthorization, "Bearer "+tok)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+// signedExecTokenFull creates a JWT with AllowedProviders and ToolPermissions.
+func signedExecTokenFull(t *testing.T, allowed []string, perms map[string]string) string {
+	t.Helper()
+	claims := &auth.ExecutionClaims{
+		OrgID:            "org-9",
+		JobID:            "job-9",
+		AllowedProviders: allowed,
+		ToolPermissions:  perms,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        "jti-mcp-test",
+			Audience:  jwt.ClaimStrings{auth.EdgeAudience},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(serverTestSecret))
+	require.NoError(t, err)
+	return tok
+}
+
+func TestServer_MCPRequiresAuth(t *testing.T) {
+	s := buildServerWithMCPGateway(t)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	req.Header.Set(fiber.HeaderContentType, "application/json")
+
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestServer_MCPInitialize(t *testing.T) {
+	s := buildServerWithMCPGateway(t)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	req.Header.Set(fiber.HeaderAuthorization, "Bearer "+signedExecTokenFull(t, []string{"github"}, nil))
+	req.Header.Set(fiber.HeaderContentType, "application/json")
+
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	respBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var mcpResp protocol.Response
+	require.NoError(t, json.Unmarshal(respBody, &mcpResp))
+	require.Nil(t, mcpResp.Error)
+
+	var init protocol.InitializeResult
+	require.NoError(t, json.Unmarshal(mcpResp.Result, &init))
+	require.Equal(t, "2024-11-05", init.ProtocolVersion)
+	require.Equal(t, "buller-edge-mcp-gateway", init.ServerInfo.Name)
+}
+
+func TestServer_MCPToolsList(t *testing.T) {
+	s := buildServerWithMCPGateway(t)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	req.Header.Set(fiber.HeaderAuthorization, "Bearer "+signedExecTokenFull(t, []string{"github"}, nil))
+	req.Header.Set(fiber.HeaderContentType, "application/json")
+
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	respBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var mcpResp protocol.Response
+	require.NoError(t, json.Unmarshal(respBody, &mcpResp))
+	require.Nil(t, mcpResp.Error)
+
+	var list protocol.ListToolsResult
+	require.NoError(t, json.Unmarshal(mcpResp.Result, &list))
+	require.Len(t, list.Tools, 1)
+	require.Equal(t, "github__get_file_contents", list.Tools[0].Name)
+}
+

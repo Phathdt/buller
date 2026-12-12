@@ -4,6 +4,7 @@ package router
 import (
 	"fmt"
 	"maps"
+	"sync"
 )
 
 // Route describes where a model request should be proxied.
@@ -21,7 +22,10 @@ var defaultRoutes = map[string]Route{
 }
 
 // ModelRouter resolves model aliases to routes.
+// The routes map can be replaced at runtime by the config syncer, so access is
+// guarded by a RWMutex: Resolve takes the read lock, SetRoutes the write lock.
 type ModelRouter struct {
+	mu     sync.RWMutex
 	routes map[string]Route
 }
 
@@ -36,15 +40,41 @@ func New() *ModelRouter {
 // extra routes, which override defaults on alias collision.
 func NewWithRoutes(extra map[string]Route) *ModelRouter {
 	r := New()
+	r.mu.Lock()
 	maps.Copy(r.routes, extra)
+	r.mu.Unlock()
 	return r
 }
 
 // Resolve returns the Route registered for the given alias.
 func (r *ModelRouter) Resolve(alias string) (Route, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	route, ok := r.routes[alias]
 	if !ok {
 		return Route{}, fmt.Errorf("router: unknown model alias %q", alias)
 	}
 	return route, nil
+}
+
+// SetRoutes replaces the route table with the given map merged over the
+// built-in defaults; aliases absent from routes keep their default route.
+// It is called by the config syncer after a successful Control Plane pull.
+func (r *ModelRouter) SetRoutes(routes map[string]Route) {
+	next := make(map[string]Route, len(defaultRoutes)+len(routes))
+	maps.Copy(next, defaultRoutes)
+	maps.Copy(next, routes)
+
+	r.mu.Lock()
+	r.routes = next
+	r.mu.Unlock()
+}
+
+// Snapshot returns a copy of the current route table, including defaults.
+func (r *ModelRouter) Snapshot() map[string]Route {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]Route, len(r.routes))
+	maps.Copy(out, r.routes)
+	return out
 }

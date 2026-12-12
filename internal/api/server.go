@@ -11,6 +11,7 @@ import (
 	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/models"
+	"github.com/phathdt/buller/internal/scheduler"
 	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
 )
@@ -20,8 +21,10 @@ type Server struct {
 	app             *fiber.App
 	router          fiberv3openapi.Generator
 	db              *database.DB
+	cfg             *config.Config
 	logger          zerolog.Logger
 	artifactStorage storage.ArtifactBackend
+	tokenIssuer     *scheduler.TokenIssuer
 }
 
 // New creates a new API server
@@ -48,11 +51,21 @@ func New(db *database.DB, logger zerolog.Logger, cfg *config.Config) (*Server, e
 		artifactStorage = s3Backend
 	}
 
+	// Execution JWT issuer. Signs with the same EDGE_JWT_SECRET the Edge
+	// Gateway validates against. Nil when the secret is unset, which disables
+	// the token issuance endpoint.
+	var tokenIssuer *scheduler.TokenIssuer
+	if cfg != nil && cfg.EdgeJWTSecret != "" {
+		tokenIssuer = scheduler.NewTokenIssuer([]byte(cfg.EdgeJWTSecret), cfg.EdgeTokenTTL)
+	}
+
 	s := &Server{
 		app:             app,
 		db:              db,
+		cfg:             cfg,
 		logger:          logger,
 		artifactStorage: artifactStorage,
+		tokenIssuer:     tokenIssuer,
 	}
 
 	// Add middleware
@@ -138,6 +151,15 @@ func (s *Server) registerRoutes() {
 
 	// Agent interactions
 	s.registerAgentRoutes(api)
+
+	// LLM and MCP provider management
+	s.registerLLMProviderRoutes(api)
+	s.registerLLMBindingRoutes(api)
+	s.registerMCPProviderRoutes(api)
+	s.registerMCPBindingRoutes(api)
+
+	// Edge Gateway config sync and execution token issuance
+	s.registerEdgeRoutes(api)
 
 	// Health check
 	s.app.Get("/health", func(c fiber.Ctx) error {

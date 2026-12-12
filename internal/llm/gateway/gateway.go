@@ -16,11 +16,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/llm/keys"
 	"github.com/phathdt/buller/internal/llm/providers"
 	"github.com/phathdt/buller/internal/llm/router"
 	"github.com/phathdt/buller/internal/llm/usage"
+	"github.com/phathdt/buller/internal/security"
 	"github.com/rs/zerolog"
 )
 
@@ -30,6 +32,8 @@ type LLMGateway struct {
 	keyStore  keys.KeyStore
 	providers map[string]providers.Provider
 	recorder  usage.Recorder
+	ssrf      *security.SSRFGuard
+	auditor   security.AuditLogger
 	logger    zerolog.Logger
 }
 
@@ -39,6 +43,8 @@ func New(
 	ks keys.KeyStore,
 	provs map[string]providers.Provider,
 	rec usage.Recorder,
+	ssrf *security.SSRFGuard,
+	auditor security.AuditLogger,
 	logger zerolog.Logger,
 ) *LLMGateway {
 	return &LLMGateway{
@@ -46,6 +52,8 @@ func New(
 		keyStore:  ks,
 		providers: provs,
 		recorder:  rec,
+		ssrf:      ssrf,
+		auditor:   auditor,
 		logger:    logger,
 	}
 }
@@ -59,10 +67,13 @@ func New(
 //  5. Retrieve API key from KeyStore.
 //  6. Translate request body to upstream format via Provider.TranslateRequest.
 //  7. Pre-build upstream request to get URL + headers for the Director.
-//  8. Proxy via httputil.ReverseProxy (handles SSE / chunked transfer natively).
-//  9. Record usage metadata.
+//  8. SSRF check: validate the upstream URL before proxying.
+//  9. Proxy via httputil.ReverseProxy (handles SSE / chunked transfer natively).
+//  10. Record usage metadata and emit audit event.
 func (g *LLMGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	traceID := uuid.New().String()
+	w.Header().Set("X-Trace-ID", traceID)
 
 	// 1. Claims are stored in the fasthttp RequestCtx user values by the Fiber
 	// auth middleware using ClaimsContextKey. The fasthttpadaptor passes the
@@ -140,11 +151,22 @@ func (g *LLMGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	upstreamHeaders := refReq.Header.Clone()
 	upstreamFullPath := refReq.URL.Path
 
+	// 8. SSRF check: reject requests whose upstream resolves to a blocked address.
+	if g.ssrf != nil {
+		if err := g.ssrf.Check(upstreamURL); err != nil {
+			g.logger.Warn().Err(err).Str("trace_id", traceID).Msg("SSRF check blocked upstream URL")
+			g.emitAuditEvent(traceID, claims, route.Provider, route.Model, http.StatusForbidden,
+				time.Since(start).Milliseconds(), true, "ssrf_blocked")
+			writeJSONError(w, http.StatusForbidden, "upstream not allowed")
+			return
+		}
+	}
+
 	// Replace request body with translated bytes.
 	r.Body = io.NopCloser(bytes.NewReader(translatedBody))
 	r.ContentLength = int64(len(translatedBody))
 
-	// 8. Build ReverseProxy with Director that rewrites the request for the upstream.
+	// 9. Build ReverseProxy with Director that rewrites the request for the upstream.
 	proxy := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
 			req.URL.Scheme = upstreamURL.Scheme
@@ -169,15 +191,37 @@ func (g *LLMGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rw := &statusCapture{ResponseWriter: w, code: http.StatusOK}
 	proxy.ServeHTTP(rw, r)
 
-	// 9. Record usage. Token counts are populated only for non-streaming
-	// responses that return a parseable usage block (Epic 6 adds full parsing).
+	latencyMs := time.Since(start).Milliseconds()
+
+	// 10. Record usage and emit audit event.
 	g.recorder.Record(usage.UsageRecord{
 		Provider:   route.Provider,
 		Model:      route.Model,
-		LatencyMs:  time.Since(start).Milliseconds(),
+		LatencyMs:  latencyMs,
 		StatusCode: rw.code,
 		JobID:      claims.JobID,
 		OrgID:      claims.OrgID,
+	})
+	g.emitAuditEvent(traceID, claims, route.Provider, route.Model, rw.code, latencyMs, false, "")
+}
+
+// emitAuditEvent writes a structured audit entry for this request. It never
+// includes JWT values, API keys, or raw request/response bodies.
+func (g *LLMGateway) emitAuditEvent(traceID string, claims *auth.ExecutionClaims, provider, model string, statusCode int, latencyMs int64, blocked bool, reason string) {
+	if g.auditor == nil {
+		return
+	}
+	g.auditor.Log(security.AuditEvent{
+		TraceID:     traceID,
+		JobID:       claims.JobID,
+		OrgID:       claims.OrgID,
+		Provider:    provider,
+		Model:       model,
+		RequestType: "llm",
+		StatusCode:  statusCode,
+		LatencyMs:   latencyMs,
+		Blocked:     blocked,
+		BlockReason: reason,
 	})
 }
 

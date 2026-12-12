@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"time"
 )
 
 // Config holds application configuration
@@ -41,9 +42,54 @@ type Config struct {
 	EdgePort      string // EDGE_PORT, default "9090"
 	EdgeJWTSecret string // EDGE_JWT_SECRET, required (validated in cmd/edge/app.go)
 
+	// Edge Gateway security hardening
+	// EdgeAllowLocalhost permits loopback upstream targets (dev/test only).
+	EdgeAllowLocalhost bool    // EDGE_ALLOW_LOCALHOST, default false
+	EdgeRateLimit       float64 // EDGE_RATE_LIMIT, requests/second per jti, default 10
+	EdgeRateBurst       int64   // EDGE_RATE_BURST, burst ceiling per jti, default 20
+
 	// LLM Gateway
-	AnthropicAPIKey string // ANTHROPIC_API_KEY — only present in Edge Gateway env, never injected into job containers
+	AnthropicAPIKey  string // ANTHROPIC_API_KEY — only present in Edge Gateway env, never injected into job containers
 	AnthropicBaseURL string // ANTHROPIC_BASE_URL, optional override for the upstream base URL
+
+	// MCP Gateway — GitHub MCP provider
+	// GitHubMCPURL is the URL of the upstream GitHub MCP server (e.g. http://github-mcp:8080).
+	// When empty the GitHub adapter runs in stub mode.
+	// Not injected into job containers.
+	GitHubMCPURL string // GITHUB_MCP_URL, optional (empty → stub mode)
+	// GitHubToken is the Bearer token used to authenticate with the GitHub MCP server.
+	// Not injected into job containers.
+	GitHubToken string // GITHUB_TOKEN
+
+	// Control Plane integration — config sync
+	// ControlPlaneURL is the base URL of the Control Plane API used by the Edge
+	// Gateway config syncer and by the Runner token client.
+	// When empty, config sync is disabled and the Edge Gateway keeps its static
+	// configuration. Example: http://control-plane:8080.
+	ControlPlaneURL string // CONTROL_PLANE_URL
+	// EdgeCPToken is the service token sent as "X-Service-Token" to Control Plane
+	// endpoints that require service authentication (edge config sync, job token
+	// issuance). Never logged.
+	EdgeCPToken string // EDGE_CP_TOKEN
+	// EdgeConfigSyncInterval is how often the Edge Gateway pulls config from the
+	// Control Plane. Default 30s.
+	EdgeConfigSyncInterval time.Duration // EDGE_CONFIG_SYNC_INTERVAL
+
+	// Metrics / observability
+	// MetricsEnabled controls whether the Prometheus /metrics endpoint is
+	// registered on the Edge Gateway app. Default true.
+	MetricsEnabled bool // METRICS_ENABLED
+	// MetricsPath is the HTTP path at which Prometheus metrics are served.
+	// Default /metrics.
+	MetricsPath string // METRICS_PATH
+
+	// Runner — edge token issuance
+	// EdgeTokenTTL is the lifetime of execution tokens issued by the Control
+	// Plane. Default 15m.
+	EdgeTokenTTL time.Duration // EDGE_TOKEN_TTL
+	// EdgeGatewayURL is the Edge Gateway address injected into job containers as
+	// EDGE_URL alongside EDGE_JWT. Default http://edge-gateway:9090.
+	EdgeGatewayURL string // EDGE_URL
 }
 
 // Load reads configuration from environment variables
@@ -74,8 +120,25 @@ func Load() *Config {
 		EdgePort:      getEnv("EDGE_PORT", "9090"),
 		EdgeJWTSecret: getEnv("EDGE_JWT_SECRET", ""),
 
+		EdgeAllowLocalhost: getEnv("EDGE_ALLOW_LOCALHOST", "") == "true",
+		EdgeRateLimit:       getEnvFloat("EDGE_RATE_LIMIT", 10),
+		EdgeRateBurst:       getEnvInt("EDGE_RATE_BURST", 20),
+
 		AnthropicAPIKey:  getEnv("ANTHROPIC_API_KEY", ""),
 		AnthropicBaseURL: getEnv("ANTHROPIC_BASE_URL", ""),
+
+		GitHubMCPURL: getEnv("GITHUB_MCP_URL", ""),
+		GitHubToken:  getEnv("GITHUB_TOKEN", ""),
+
+		ControlPlaneURL:        getEnv("CONTROL_PLANE_URL", ""),
+		EdgeCPToken:            getEnv("EDGE_CP_TOKEN", ""),
+		EdgeConfigSyncInterval: getEnvDuration("EDGE_CONFIG_SYNC_INTERVAL", 30*time.Second),
+
+		EdgeTokenTTL:   getEnvDuration("EDGE_TOKEN_TTL", 15*time.Minute),
+		EdgeGatewayURL: getEnv("EDGE_URL", "http://edge-gateway:9090"),
+
+		MetricsEnabled: getEnvBool("METRICS_ENABLED", true),
+		MetricsPath:    getEnv("METRICS_PATH", "/metrics"),
 	}
 }
 
@@ -99,6 +162,27 @@ func getEnvInt(key string, defaultValue int64) int64 {
 	if value := os.Getenv(key); value != "" {
 		if i, err := strconv.ParseInt(value, 10, 64); err == nil {
 			return i
+		}
+	}
+	return defaultValue
+}
+
+func getEnvDuration(key string, defaultValue time.Duration) time.Duration {
+	if value := os.Getenv(key); value != "" {
+		if d, err := time.ParseDuration(value); err == nil {
+			return d
+		}
+	}
+	return defaultValue
+}
+
+func getEnvBool(key string, defaultValue bool) bool {
+	if value := os.Getenv(key); value != "" {
+		switch value {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
 		}
 	}
 	return defaultValue

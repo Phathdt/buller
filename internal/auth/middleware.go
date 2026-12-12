@@ -7,11 +7,13 @@ import (
 )
 
 // New returns a Fiber middleware that validates Bearer tokens on all routes
-// except /health and /ready. Requests missing a valid token receive a 401.
+// except /health, /ready, and /metrics. Requests missing a valid token receive
+// a 401. The /metrics path is unauthenticated because it is an internal
+// Prometheus scrape target; it must not be exposed to the public internet.
 func New(v Validator) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		path := c.Path()
-		if path == "/health" || path == "/ready" {
+		if path == "/health" || path == "/ready" || path == "/metrics" {
 			return c.Next()
 		}
 
