@@ -108,22 +108,24 @@ func (c *TokenClient) IssueJobToken(ctx context.Context, jobID int64) (string, e
 // AgentEnvOptions carries the agent-related config fields that BuildEdgeEnv
 // needs to inject into the container env.
 type AgentEnvOptions struct {
-	// Model is RUNNER__AGENT__MODEL — default model for the agent SDK.
+	// Model is the default model for the agent SDK; injected into the
+	// container as ANTHROPIC_MODEL.
 	Model string
-	// BaseURL is RUNNER__AGENT__BASE_URL — when non-empty, the agent SDK will
-	// target this URL (Edge Gateway) instead of api.anthropic.com.
+	// BaseURL is the endpoint the agent SDK targets; injected into the
+	// container as ANTHROPIC_BASE_URL. Normally the Edge Gateway URL so all
+	// agent traffic flows runner → edge → llm.
 	BaseURL string
-	// AuthScheme is RUNNER__AGENT__AUTH_SCHEME — "bearer" or "x-api-key"
-	// (default). It controls which credential header the SDK sends. In buller
-	// the credential is always the EDGE_JWT (a scoped execution token), never a
+	// AuthScheme is "bearer" (default) or "x-api-key". It controls which
+	// credential header the SDK sends to the Edge Gateway. In buller the
+	// credential is always the EDGE_JWT (a scoped execution token), never a
 	// raw provider key.
 	AuthScheme string
 }
 
 // BuildEdgeEnv returns the container env additions for Edge Gateway access.
-// It sets EDGE_JWT (when a token was issued), EDGE_URL, AGENT_MODEL,
-// ANTHROPIC_BASE_URL (when configured), and the SDK credential header env var
-// (ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN) pointing to the JWT token.
+// It sets EDGE_JWT (when a token was issued), EDGE_URL, ANTHROPIC_MODEL,
+// ANTHROPIC_BASE_URL, and the SDK credential header env var
+// (ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY) carrying the JWT token.
 // Provider API keys are deliberately absent from the returned map.
 func BuildEdgeEnv(existing map[string]string, token, gatewayURL string, agentOpts AgentEnvOptions) map[string]string {
 	env := existing

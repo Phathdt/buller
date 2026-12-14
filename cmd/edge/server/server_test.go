@@ -409,3 +409,57 @@ func TestServer_MCPToolsList(t *testing.T) {
 	require.Equal(t, "github__get_file_contents", list.Tools[0].Name)
 }
 
+
+func TestServer_MessagesRequiresAuth(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestServer_MessagesPassthroughWithClaims(t *testing.T) {
+	var gotPath, gotAPIKey string
+	var gotBody []byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotPath = r.URL.Path
+		gotAPIKey = r.Header.Get("x-api-key")
+		gotBody = b
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_pass","type":"message"}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	rec := usage.NewInMemoryRecorder()
+	s := buildServerWithGateway(t, upstream, rec)
+
+	reqBody := `{"model":"claude-sonnet-5-5","system":"sys prompt","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(reqBody))
+	req.Header.Set(fiber.HeaderAuthorization, "Bearer "+signedExecTokenWithProviders(t, []string{"anthropic"}))
+	req.Header.Set(fiber.HeaderContentType, "application/json")
+
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	respBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(respBody), "msg_pass")
+
+	// Passthrough semantics: the upstream saw /v1/messages, the real provider
+	// key (not the caller's JWT), and the original body fields untouched.
+	require.Equal(t, "/v1/messages", gotPath)
+	require.Equal(t, "sk-srv-test", gotAPIKey)
+	require.Contains(t, string(gotBody), `"system":"sys prompt"`)
+	require.Contains(t, string(gotBody), `"claude-sonnet-5-5"`)
+	require.NotContains(t, string(gotBody), "Bearer ")
+
+	require.Len(t, rec.Records(), 1)
+	record := rec.Records()[0]
+	require.Equal(t, "anthropic", record.Provider)
+	require.Equal(t, "claude-sonnet-5-5", record.Model)
+	require.Equal(t, http.StatusOK, record.StatusCode)
+}

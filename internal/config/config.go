@@ -90,15 +90,15 @@ type Config struct {
 	AgentModel string // ANTHROPIC_MODEL
 	// AgentBaseURL is the LLM-compatible base URL the agent SDK should target.
 	// When set it is injected as ANTHROPIC_BASE_URL into the container env,
-	// pointing the SDK at the Edge Gateway (or any compatible proxy) instead
-	// of api.anthropic.com directly. Default "" (SDK calls Anthropic directly).
-	AgentBaseURL string // ANTHROPIC_BASE_URL (also read by Edge LLM upstream)
+	// pointing the SDK at the Edge Gateway instead of api.anthropic.com.
+	// Default "" — resolved at runtime to EdgeGatewayURL (all agent traffic
+	// flows through the gateway). Set an explicit value only to override.
+	AgentBaseURL string // BULLER_AGENT_BASE_URL
 	// AgentAuthScheme controls which credential header the SDK sends.
-	// "x-api-key" (default) → ANTHROPIC_API_KEY; "bearer" → ANTHROPIC_AUTH_TOKEN.
-	// In buller the credential injected is always EDGE_JWT, not a raw provider
-	// key; this field only tells the SDK which header to use when calling the
-	// Edge Gateway. Valid values: "x-api-key", "bearer".
-	AgentAuthScheme string // ANTHROPIC_AUTH_SCHEME
+	// "bearer" (default) → ANTHROPIC_AUTH_TOKEN; Edge auth middleware requires Bearer.
+	// "x-api-key" → ANTHROPIC_API_KEY; only valid if Edge accepts x-api-key header.
+	// In buller the credential injected is always EDGE_JWT, not a raw provider key.
+	AgentAuthScheme string // BULLER_AGENT_AUTH_SCHEME
 
 	// Runner — edge token issuance
 	// EdgeTokenTTL is the lifetime of execution tokens issued by the Control
@@ -155,8 +155,8 @@ func Load() *Config {
 		EdgeGatewayURL: getEnv("EDGE_URL", "http://edge-gateway:9090"),
 
 		AgentModel:      getEnv("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
-		AgentBaseURL:    getEnv("ANTHROPIC_BASE_URL", ""),
-		AgentAuthScheme: getEnv("ANTHROPIC_AUTH_SCHEME", ""),
+		AgentBaseURL:    getEnv("BULLER_AGENT_BASE_URL", ""),
+		AgentAuthScheme: getEnv("BULLER_AGENT_AUTH_SCHEME", "bearer"),
 
 		MetricsEnabled: getEnvBool("METRICS_ENABLED", true),
 		MetricsPath:    getEnv("METRICS_PATH", "/metrics"),

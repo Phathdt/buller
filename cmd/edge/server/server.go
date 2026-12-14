@@ -122,6 +122,11 @@ func (s *Server) registerRoutes() {
 	// (fasthttp user values set by the auth middleware under ClaimsContextKey).
 	if s.llmGateway != nil {
 		s.app.Post("/v1/chat/completions", adaptor.HTTPHandler(s.llmGateway))
+		// Native Anthropic endpoint: agent SDKs that set ANTHROPIC_BASE_URL to
+		// this gateway POST Anthropic-format requests to /v1/messages. The
+		// handler is a passthrough proxy (verify JWT → swap provider key →
+		// forward), so bodies and SSE streams cross unchanged.
+		s.app.Post("/v1/messages", adaptor.HTTPHandler(http.HandlerFunc(s.llmGateway.ServeMessages)))
 	}
 
 	// MCP endpoint. Mounted via the adaptor as a raw net/http handler so the
