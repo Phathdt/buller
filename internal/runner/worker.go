@@ -292,7 +292,11 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 			w.logger.Warn().Err(err).Int64("job_id", job.ID).Msg("edge token issuance skipped")
 		}
 	}
-	job.EnvVars = BuildEdgeEnv(job.EnvVars, edgeToken, w.cfg.EdgeGatewayURL)
+	job.EnvVars = BuildEdgeEnv(job.EnvVars, edgeToken, w.cfg.EdgeGatewayURL, AgentEnvOptions{
+		Model:      w.cfg.AgentModel,
+		BaseURL:    w.cfg.AgentBaseURL,
+		AuthScheme: w.cfg.AgentAuthScheme,
+	})
 
 	if err := w.backend.Execute(jobCtx, job, workflow); err != nil {
 		// Check if should retry

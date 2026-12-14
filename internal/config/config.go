@@ -83,6 +83,23 @@ type Config struct {
 	// Default /metrics.
 	MetricsPath string // METRICS_PATH
 
+	// Runner — agent config (injected into job containers as env vars)
+	// AgentModel is the default LLM model passed to the agent SDK inside the
+	// container. Individual actions may override it. Maps to AGENT_MODEL env
+	// in the container. Default "claude-sonnet-5-5".
+	AgentModel string // RUNNER__AGENT__MODEL
+	// AgentBaseURL is the LLM-compatible base URL the agent SDK should target.
+	// When set it is injected as ANTHROPIC_BASE_URL into the container env,
+	// pointing the SDK at the Edge Gateway (or any compatible proxy) instead
+	// of api.anthropic.com directly. Default "" (SDK calls Anthropic directly).
+	AgentBaseURL string // RUNNER__AGENT__BASE_URL
+	// AgentAuthScheme controls which credential header the SDK sends.
+	// "x-api-key" (default) → ANTHROPIC_API_KEY; "bearer" → ANTHROPIC_AUTH_TOKEN.
+	// In buller the credential injected is always EDGE_JWT, not a raw provider
+	// key; this field only tells the SDK which header to use when calling the
+	// Edge Gateway. Valid values: "x-api-key", "bearer".
+	AgentAuthScheme string // RUNNER__AGENT__AUTH_SCHEME
+
 	// Runner — edge token issuance
 	// EdgeTokenTTL is the lifetime of execution tokens issued by the Control
 	// Plane. Default 15m.
@@ -136,6 +153,10 @@ func Load() *Config {
 
 		EdgeTokenTTL:   getEnvDuration("EDGE_TOKEN_TTL", 15*time.Minute),
 		EdgeGatewayURL: getEnv("EDGE_URL", "http://edge-gateway:9090"),
+
+		AgentModel:      getEnv("RUNNER__AGENT__MODEL", "claude-sonnet-5-5"),
+		AgentBaseURL:    getEnv("RUNNER__AGENT__BASE_URL", ""),
+		AgentAuthScheme: getEnv("RUNNER__AGENT__AUTH_SCHEME", ""),
 
 		MetricsEnabled: getEnvBool("METRICS_ENABLED", true),
 		MetricsPath:    getEnv("METRICS_PATH", "/metrics"),
