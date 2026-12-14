@@ -61,6 +61,7 @@ func TestBuildEdgeEnvNeverContainsProviderKeys(t *testing.T) {
 		"AWS_SECRET_ACCESS_KEY",
 		"EDGE_JWT_SECRET",
 		"GITHUB_TOKEN",
+		"BULLER_CHECKOUT_TOKEN",
 	} {
 		if _, ok := env[banned]; ok {
 			t.Fatalf("container env must never contain %s", banned)
@@ -137,5 +138,66 @@ func TestTokenClientRejectsEmptyToken(t *testing.T) {
 	}
 	if !strings.Contains("", "unreachable") {
 		_ = strings.Contains // keep import used when assertions are trimmed
+	}
+}
+
+func TestBuildEdgeEnvInjectsNPMRegistry(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{
+		NPMRegistry: "http://edge-gateway:9090/npm/",
+	})
+	if got := env[npmRegistryEnvVar]; got != "http://edge-gateway:9090/npm/" {
+		t.Fatalf("npm_config_registry = %q, want http://edge-gateway:9090/npm/", got)
+	}
+}
+
+func TestBuildEdgeEnvWithoutNPMRegistry_OmitsVar(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{})
+	if _, ok := env[npmRegistryEnvVar]; ok {
+		t.Fatal("npm_config_registry must be absent when NPMRegistry is empty")
+	}
+}
+
+func TestBuildEdgeEnvInjectsGoProxyVars(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{
+		GoProxyURL:   "http://edge-gateway:9090/goproxy",
+		GONoSumPaths: "github.com/your-org",
+	})
+
+	if got := env[goProxyEnvVar]; got != "http://edge-gateway:9090/goproxy,direct" {
+		t.Fatalf("GOPROXY = %q, want http://edge-gateway:9090/goproxy,direct", got)
+	}
+	if got := env[goNoSumDBEnvVar]; got != "github.com/your-org" {
+		t.Fatalf("GONOSUMDB = %q, want github.com/your-org", got)
+	}
+	if got := env[goPrivateEnvVar]; got != "github.com/your-org" {
+		t.Fatalf("GOPRIVATE = %q, want github.com/your-org", got)
+	}
+}
+
+func TestBuildEdgeEnvWithoutGoProxy_OmitsVars(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{
+		GONoSumPaths: "github.com/your-org", // set but GoProxyURL absent
+	})
+	if _, ok := env[goProxyEnvVar]; ok {
+		t.Fatal("GOPROXY must be absent when GoProxyURL is empty")
+	}
+	if _, ok := env[goNoSumDBEnvVar]; ok {
+		t.Fatal("GONOSUMDB must be absent when GoProxyURL is empty")
+	}
+}
+
+func TestBuildEdgeEnvGoProxyWithoutPrivatePaths_OmitsSumDBVars(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{
+		GoProxyURL: "http://edge-gateway:9090/goproxy",
+		// GONoSumPaths empty: GONOSUMDB/GOPRIVATE must not be injected.
+	})
+	if got := env[goProxyEnvVar]; got != "http://edge-gateway:9090/goproxy,direct" {
+		t.Fatalf("GOPROXY = %q, want ,direct suffix", got)
+	}
+	if _, ok := env[goNoSumDBEnvVar]; ok {
+		t.Fatal("GONOSUMDB must be absent when GONoSumPaths is empty")
+	}
+	if _, ok := env[goPrivateEnvVar]; ok {
+		t.Fatal("GOPRIVATE must be absent when GONoSumPaths is empty")
 	}
 }

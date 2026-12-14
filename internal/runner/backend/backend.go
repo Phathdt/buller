@@ -10,6 +10,7 @@ import (
 	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/backend/docker"
+	"github.com/phathdt/buller/internal/runner/checkout"
 	"github.com/rs/zerolog"
 )
 
@@ -73,6 +74,22 @@ func WithArtifactConfig(cfg docker.DockerConfig, bucket, region, endpoint, acces
 		SecretAccessKey: secretKey,
 		RetentionDays:   retentionDays,
 	}
+	return cfg
+}
+
+// WithCheckoutToken adds the runner-side checkout PAT to a DockerConfig.
+// The token is used by the Docker backend to pre-clone the job repository
+// before the container starts. It is never injected into the container env.
+func WithCheckoutToken(cfg docker.DockerConfig, token string) docker.DockerConfig {
+	cfg.CheckoutToken = token
+	return cfg
+}
+
+// WithEdgeCheckoutClient attaches a GitHubTokenClient to a DockerConfig so the
+// Docker backend fetches the checkout PAT from the Edge Gateway at job runtime
+// rather than reading a static token from the runner environment.
+func WithEdgeCheckoutClient(cfg docker.DockerConfig, client *checkout.GitHubTokenClient) docker.DockerConfig {
+	cfg.CheckoutClient = client
 	return cfg
 }
 
