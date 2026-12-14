@@ -294,7 +294,7 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 	}
 	job.EnvVars = BuildEdgeEnv(job.EnvVars, edgeToken, w.cfg.EdgeGatewayURL, AgentEnvOptions{
 		Model:      w.cfg.AgentModel,
-		BaseURL:    w.cfg.AgentBaseURL,
+		BaseURL:    agentBaseURL(w.cfg.AgentBaseURL, w.cfg.EdgeGatewayURL),
 		AuthScheme: w.cfg.AgentAuthScheme,
 	})
 

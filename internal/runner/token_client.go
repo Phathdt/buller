@@ -165,3 +165,14 @@ func copyEnvMap(src map[string]string) map[string]string {
 	maps.Copy(dst, src)
 	return dst
 }
+
+// agentBaseURL returns the URL the agent SDK should target.
+// When an explicit override is configured it is used as-is.
+// Otherwise the Edge Gateway base URL is used so that all agent traffic flows
+// through the gateway (runner → edge → llm).
+func agentBaseURL(configured, gatewayURL string) string {
+	if configured != "" {
+		return configured
+	}
+	return gatewayURL
+}
