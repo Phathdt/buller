@@ -11,6 +11,7 @@ import (
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/github/credential"
 	llmgateway "github.com/phathdt/buller/internal/llm/gateway"
 	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
 	"github.com/phathdt/buller/internal/security"
@@ -20,23 +21,29 @@ import (
 // Server wraps a Fiber app for the edge gateway.
 type Server struct {
 	app        *fiber.App
+	cfg        *config.Config
 	logger     zerolog.Logger
 	llmGateway *llmgateway.LLMGateway
 	mcpGateway *mcpgateway.MCPGateway
+	githubCred credential.Provider
+	npmProxy   fiber.Handler
+	goProxy    fiber.Handler
 }
 
 // New constructs a Server with middleware and routes registered.
 // llmGateway and mcpGateway may each be nil, in which case the corresponding
 // route is not mounted (used by unit tests that only exercise the health/auth
-// surface). limiter may be nil to skip rate limiting.
-func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter) *Server {
+// surface). limiter may be nil to skip rate limiting. githubCred may be nil,
+// in which case GET /internal/github-token returns 404. npmProxy and goProxy
+// may each be nil, in which case their respective route groups are not mounted.
+func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter, githubCred credential.Provider, npmProxy fiber.Handler, goProxy fiber.Handler) *Server {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // no timeout so SSE streams are never cut off mid-response
 		IdleTimeout:  60 * time.Second,
 	})
 
-	s := &Server{app: app, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway}
+	s := &Server{app: app, cfg: cfg, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway, githubCred: githubCred, npmProxy: npmProxy, goProxy: goProxy}
 
 	// Recovery middleware
 	app.Use(func(c fiber.Ctx) error {
@@ -136,6 +143,28 @@ func (s *Server) registerRoutes() {
 	if s.mcpGateway != nil {
 		s.app.Post("/mcp", adaptor.HTTPHandler(s.mcpGateway))
 	}
+
+	// Service-to-service GitHub credential endpoint. Auth is an X-Service-Token
+	// header (not Bearer JWT) so the JWT auth middleware is configured to skip
+	// this path. The endpoint is disabled (404) when EdgeCPToken is empty or
+	// when no credential provider was wired.
+	s.app.Get("/internal/github-token", s.handleGitHubToken)
+
+	// npm registry proxy. Unauthenticated at the Edge (network-isolated, same
+	// posture as /internal/github-token and /metrics) because the npm client
+	// cannot generically send a Bearer JWT to a proxy URL. The handler injects
+	// upstream credentials itself; they never reach the caller.
+	if s.npmProxy != nil {
+		s.app.All("/npm/*", s.npmProxy)
+	}
+
+	// Go module proxy (GOPROXY protocol). Same unauthenticated, network-isolated
+	// posture as /npm/ — the go tool cannot send a Bearer JWT to a GOPROXY URL
+	// without Go 1.24+ GOAUTH plumbing in every image. GET only: the protocol
+	// is read-only.
+	if s.goProxy != nil {
+		s.app.Get("/goproxy/*", s.goProxy)
+	}
 }
 
 // Start begins listening on the given port. It blocks until the server stops.
@@ -161,4 +190,30 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // It is intended for use in unit tests only.
 func (s *Server) Test(req *http.Request, config ...fiber.TestConfig) (*http.Response, error) {
 	return s.app.Test(req, config...)
+}
+
+// handleGitHubToken serves GET /internal/github-token. Auth is a shared
+// service token passed via X-Service-Token; Bearer JWT is not required (the
+// JWT middleware skips this path). The token value is never logged.
+func (s *Server) handleGitHubToken(c fiber.Ctx) error {
+	// Disabled when no service token or no credential provider is configured.
+	if s.cfg.EdgeCPToken == "" || s.githubCred == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+	}
+
+	if c.Get("X-Service-Token") != s.cfg.EdgeCPToken {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+	}
+
+	tok, err := s.githubCred.Token(c.Context())
+	if err != nil {
+		s.logger.Error().Err(err).Msg("github credential provider error")
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "credential unavailable"})
+	}
+
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(fiber.Map{
+		"token":      tok,
+		"expires_at": "0001-01-01T00:00:00Z",
+	})
 }

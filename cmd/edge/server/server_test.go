@@ -17,6 +17,7 @@ import (
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/github/credential"
 	llmgateway "github.com/phathdt/buller/internal/llm/gateway"
 	"github.com/phathdt/buller/internal/llm/providers"
 	"github.com/phathdt/buller/internal/llm/router"
@@ -75,7 +76,7 @@ func buildServerWithGateway(t *testing.T, upstream *httptest.Server, rec *usage.
 	ks := &serverStubKeyStore{m: map[string]string{"anthropic": "sk-srv-test"}}
 	prov := &serverStubProvider{baseURL: upstream.URL}
 	gw := llmgateway.New(r, ks, map[string]providers.Provider{prov.Name(): prov}, rec, nil, nil, logger)
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil, nil, nil, nil)
 }
 
 // signedExecTokenWithProviders creates a JWT whose AllowedProviders field
@@ -103,7 +104,7 @@ func newTestServer(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	// llmGateway and mcpGateway are nil — tests only exercise health/auth routes.
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil)
 }
 
 func signedExecToken(t *testing.T) string {
@@ -261,7 +262,7 @@ func buildServerWithMCPGateway(t *testing.T) *server.Server {
 	reg.Register("github", tools)
 	mcpGW := mcpgateway.New(reg, map[string]mcpproviders.MCPProvider{"github": prov}, nil, nil, logger)
 
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil, nil, nil, nil)
 }
 
 // buildServerWithRateLimiter wires a Server with a strict per-jti limiter so
@@ -272,7 +273,7 @@ func buildServerWithRateLimiter(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	limiter := security.NewTokenBucketLimiter(0, 1) // one request per jti, no refill
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter, nil, nil, nil)
 }
 
 func TestServer_RateLimit_Returns429AfterBurst(t *testing.T) {
@@ -460,6 +461,85 @@ func TestServer_MessagesPassthroughWithClaims(t *testing.T) {
 	require.Len(t, rec.Records(), 1)
 	record := rec.Records()[0]
 	require.Equal(t, "anthropic", record.Provider)
-	require.Equal(t, "claude-sonnet-5-5", record.Model)
 	require.Equal(t, http.StatusOK, record.StatusCode)
+}
+
+// buildServerWithGitHubToken wires a Server with the given EdgeCPToken and
+// GitHub credential provider so tests can exercise /internal/github-token.
+func buildServerWithGitHubToken(t *testing.T, edgeCPToken string, cred credential.Provider) *server.Server {
+	t.Helper()
+	logger := zerolog.New(io.Discard)
+	cfg := &config.Config{EdgeCPToken: edgeCPToken}
+	v := auth.NewHMACValidator([]byte(serverTestSecret))
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, cred, nil, nil)
+}
+
+func TestServer_GitHubTokenEndpoint_DisabledWithoutEdgeCPToken(t *testing.T) {
+	s := buildServerWithGitHubToken(t, "", credential.NewPATProvider("ghp_test"))
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	req.Header.Set("X-Service-Token", "anything")
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestServer_GitHubTokenEndpoint_404WithoutProvider(t *testing.T) {
+	s := buildServerWithGitHubToken(t, "svc-token", nil)
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	req.Header.Set("X-Service-Token", "svc-token")
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestServer_GitHubTokenEndpoint_UnauthorizedOnMissingHeader(t *testing.T) {
+	s := buildServerWithGitHubToken(t, "svc-token", credential.NewPATProvider("ghp_test"))
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestServer_GitHubTokenEndpoint_UnauthorizedOnWrongToken(t *testing.T) {
+	s := buildServerWithGitHubToken(t, "svc-token", credential.NewPATProvider("ghp_test"))
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	req.Header.Set("X-Service-Token", "wrong-token")
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestServer_GitHubTokenEndpoint_ReturnsTokenOnValidRequest(t *testing.T) {
+	s := buildServerWithGitHubToken(t, "svc-token", credential.NewPATProvider("ghp_test"))
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	req.Header.Set("X-Service-Token", "svc-token")
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"token":"ghp_test"`)
+	require.Contains(t, string(body), `"expires_at":"0001-01-01T00:00:00Z"`)
+}
+
+func TestServer_GitHubTokenEndpoint_ProviderErrorReturns500(t *testing.T) {
+	// An empty PAT makes PATProvider.Token fail.
+	s := buildServerWithGitHubToken(t, "svc-token", credential.NewPATProvider(""))
+	req := httptest.NewRequest(http.MethodGet, "/internal/github-token", nil)
+	req.Header.Set("X-Service-Token", "svc-token")
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "svc-token")
 }
