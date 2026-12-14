@@ -1,15 +1,18 @@
 package docker
 
-import "github.com/phathdt/buller/internal/action"
+import (
+	"github.com/phathdt/buller/internal/action"
+	"github.com/phathdt/buller/internal/runner/checkout"
+)
 
 // ArtifactConfig holds S3-compatible artifact storage configuration
 type ArtifactConfig struct {
-	Bucket            string
-	S3Region          string
-	S3Endpoint        string
-	AccessKeyID       string
-	SecretAccessKey   string
-	RetentionDays     int
+	Bucket          string
+	S3Region        string
+	S3Endpoint      string
+	AccessKeyID     string
+	SecretAccessKey string
+	RetentionDays   int
 }
 
 // DockerConfig holds configuration for Docker backend
@@ -30,6 +33,22 @@ type DockerConfig struct {
 
 	// ArtifactConfig holds S3 storage configuration. If nil, artifact collection is disabled.
 	ArtifactConfig *ArtifactConfig
+
+	// CheckoutToken is the GitHub PAT used by the runner to pre-clone the job
+	// repository into the workspace BEFORE the job container starts. When set,
+	// the in-container checkout action fast-paths out (workspace already populated).
+	// This token must NEVER be injected into the job container environment.
+	//
+	// Deprecated: superseded by CheckoutClient when EDGE_CP_TOKEN and EDGE_URL are
+	// both set. CheckoutToken remains as a direct fallback for deployments without
+	// an Edge Gateway.
+	CheckoutToken string
+
+	// CheckoutClient fetches the checkout PAT from the Edge Gateway at request
+	// time. When non-nil, it takes precedence over CheckoutToken so that GitHub
+	// credentials are owned exclusively by the Edge Gateway. When nil the runner
+	// falls back to CheckoutToken.
+	CheckoutClient *checkout.GitHubTokenClient
 }
 
 // DefaultDockerConfig returns default Docker backend configuration
@@ -42,3 +61,4 @@ func DefaultDockerConfig() DockerConfig {
 		NetworkMode: "bridge", // Default: has network access
 	}
 }
+

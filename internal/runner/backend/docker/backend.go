@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/docker/docker/api/types"
@@ -14,6 +16,8 @@ import (
 	"github.com/phathdt/buller/internal/masking"
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/agent"
+	"github.com/phathdt/buller/internal/runner/checkout"
+	"github.com/phathdt/buller/internal/runner/publish"
 	"github.com/phathdt/buller/internal/runner/steps"
 	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
@@ -107,6 +111,40 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 
 	b.logger.Info().Int64("job_id", job.ID).Str("workspace", workspaceDir).Msg("workspace created")
 
+	// Step 1c: Runner-side checkout — clone the repository into the workspace
+	// before the container starts so the in-container checkout action can
+	// fast-path out. The checkout PAT is never injected into the container env.
+	//
+	// Prefer the Edge Gateway token client when configured; fall back to the
+	// static CheckoutToken for deployments without an Edge Gateway.
+	checkoutToken := b.config.CheckoutToken
+	if b.config.CheckoutClient != nil {
+		fetched, err := b.config.CheckoutClient.FetchToken(ctx)
+		if err != nil {
+			b.logger.Warn().Err(err).Msg("checkout: failed to fetch token from edge gateway, falling back to static token")
+		} else {
+			checkoutToken = fetched
+		}
+	}
+	if checkoutToken != "" {
+		if inputs, found := checkout.StepFromWorkflow(workflow, job); found {
+			destPath, err := checkout.SafeJoin(workspaceDir, inputs.Path)
+			if err != nil {
+				b.logger.Warn().Err(err).Msg("checkout: unsafe path in workflow step, skipping runner-side clone")
+			} else {
+				cloneErr := checkout.Clone(ctx, checkout.CloneOptions{
+					Repository: inputs.Repository,
+					Ref:        inputs.Ref,
+					DestPath:   destPath,
+					Token:      checkoutToken,
+				}, b.logger)
+				if cloneErr != nil {
+					b.logger.Warn().Err(cloneErr).Msg("runner-side checkout failed; in-container checkout action will retry")
+				}
+			}
+		}
+	}
+
 	// Step 1b: Symlink the built-in extensions dir into the workspace so that
 	// local action refs like `uses: ./ext/checkout` are resolvable on the host
 	// and their scripts execute at /workspace/ext inside the container.
@@ -130,17 +168,20 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	}
 
 	// Ensure cleanup happens even on error or timeout
+	keepWorkspace := publish.WorkspaceKept(workflow, job)
 	var containerID string
 	defer func() {
 		if containerID != "" {
-			cleanup(b.client, containerID, networkID, workspaceDir, b.logger)
+			cleanup(b.client, containerID, networkID, workspaceDir, keepWorkspace, b.logger)
 		} else {
 			// If container wasn't created, still clean up network and workspace
 			cleanupCtx := context.Background()
 			if networkID != "" {
 				removeJobNetwork(cleanupCtx, b.client, networkID, b.logger)
 			}
-			os.RemoveAll(workspaceDir)
+			if !keepWorkspace {
+				os.RemoveAll(workspaceDir)
+			}
 		}
 	}()
 
@@ -237,9 +278,7 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	// Parse job environment variables
 	jobEnvVars := make(map[string]string)
 	if job.EnvVars != nil {
-		for k, v := range job.EnvVars {
-			jobEnvVars[k] = v
-		}
+		maps.Copy(jobEnvVars, job.EnvVars)
 	}
 
 	// Merge workflow-level job env (job.env: in YAML) — lower priority than job.EnvVars from DB.
@@ -286,13 +325,8 @@ func (b *DockerBackend) ensureImage(ctx context.Context, image string) error {
 	// Check if image exists
 	imageExists := false
 	for _, img := range images {
-		for _, tag := range img.RepoTags {
-			if tag == image {
-				imageExists = true
-				break
-			}
-		}
-		if imageExists {
+		if slices.Contains(img.RepoTags, image) {
+			imageExists = true
 			break
 		}
 	}
@@ -407,7 +441,9 @@ func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job, wo
 	if err := os.MkdirAll(workspaceDir, 0755); err != nil {
 		return fmt.Errorf("create workspace: %w", err)
 	}
-	defer os.RemoveAll(workspaceDir)
+	if !publish.WorkspaceKept(workflow, job) {
+		defer os.RemoveAll(workspaceDir)
+	}
 
 	// Find an available port for agent service
 	port := 8080 // TODO: Make this dynamic to avoid conflicts

@@ -33,6 +33,16 @@ const (
 	anthropicAuthTokenEnvVar = "ANTHROPIC_AUTH_TOKEN"
 
 	authSchemeBearer = "bearer"
+
+	// npm proxy env var injected into the container so the npm CLI routes
+	// through the Edge Gateway without holding an npm token itself.
+	npmRegistryEnvVar = "npm_config_registry"
+
+	// Go module proxy env vars injected into the container so go commands
+	// route through the Edge Gateway for all module fetches.
+	goProxyEnvVar   = "GOPROXY"
+	goNoSumDBEnvVar = "GONOSUMDB"
+	goPrivateEnvVar = "GOPRIVATE"
 )
 
 // TokenClient fetches execution JWTs from the Control Plane at job dispatch
@@ -120,6 +130,19 @@ type AgentEnvOptions struct {
 	// credential is always the EDGE_JWT (a scoped execution token), never a
 	// raw provider key.
 	AuthScheme string
+	// NPMRegistry is the Edge Gateway npm proxy URL. When non-empty,
+	// npm_config_registry is injected into the container env so the npm CLI
+	// routes through the Edge Gateway without holding an npm token itself.
+	// Example: "http://edge-gateway:9090/npm/"
+	NPMRegistry string
+	// GoProxyURL is the Edge Gateway GOPROXY endpoint. When non-empty,
+	// GOPROXY is injected as "<GoProxyURL>,direct" so all go module fetches
+	// flow through the Edge Gateway first.
+	GoProxyURL string
+	// GONoSumPaths is the comma-separated list of module path prefixes for
+	// which GONOSUMDB and GOPRIVATE are set, suppressing checksum database
+	// lookups for private modules.
+	GONoSumPaths string
 }
 
 // BuildEdgeEnv returns the container env additions for Edge Gateway access.
@@ -157,6 +180,25 @@ func BuildEdgeEnv(existing map[string]string, token, gatewayURL string, agentOpt
 			env[anthropicAuthTokenEnvVar] = token
 		default: // "x-api-key" or empty → default header
 			env[anthropicAPIKeyEnvVar] = token
+		}
+	}
+
+	// npm registry proxy: point the npm CLI at the Edge Gateway's /npm/ prefix.
+	// The container never holds an npm token; the Edge injects credentials
+	// upstream for private scopes only.
+	if agentOpts.NPMRegistry != "" {
+		env[npmRegistryEnvVar] = agentOpts.NPMRegistry
+	}
+
+	// Go module proxy: point the go tool at the Edge Gateway's /goproxy prefix
+	// with a "direct" fallback. GOPRIVATE/GONOSUMDB suppress proxy.golang.org
+	// and checksum-database lookups for private module prefixes, which the
+	// upstream proxy cannot serve. Raw credentials are never injected.
+	if agentOpts.GoProxyURL != "" {
+		env[goProxyEnvVar] = agentOpts.GoProxyURL + ",direct"
+		if agentOpts.GONoSumPaths != "" {
+			env[goNoSumDBEnvVar] = agentOpts.GONoSumPaths
+			env[goPrivateEnvVar] = agentOpts.GONoSumPaths
 		}
 	}
 	return env
