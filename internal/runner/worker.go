@@ -15,7 +15,6 @@ import (
 	"github.com/phathdt/buller/internal/database/sqlc"
 	"github.com/phathdt/buller/internal/runner/backend"
 	"github.com/phathdt/buller/internal/runner/checkout"
-	"github.com/phathdt/buller/internal/runner/publish"
 	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
 )
@@ -328,31 +327,6 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 			w.updateJobFailure(ctx, job.ID, err.Error())
 		}
 		return fmt.Errorf("job execution failed: %w", err)
-	}
-
-	// Worker-side publish flow: collect changed files and push them via the
-	// Edge Gateway MCP endpoint. This runs only when BULLER_PUSH_CHANGES=true
-	// is set in the job or workflow env. The workspace directory is kept by the
-	// backend for this purpose (WorkspaceKept returns true), and removed here
-	// once publishing is done regardless of publish outcome.
-	publishOpts := publish.OptionsFromJob(workflow, job)
-	if publishOpts.Enabled {
-		workspaceDir := fmt.Sprintf("/tmp/buller/jobs/%d", job.ID)
-		defer os.RemoveAll(workspaceDir) // always clean up after publish attempt
-
-		if edgeToken != "" && w.cfg.EdgeGatewayURL != "" {
-			mcpClient := publish.NewMCPClient(w.cfg.EdgeGatewayURL, edgeToken)
-			result := publish.Publish(jobCtx, workspaceDir, publishOpts, mcpClient, w.logger)
-			w.logger.Info().
-				Int("pushed_files", result.PushedFiles).
-				Bool("pr_created", result.PRCreated).
-				Strs("notes", result.Notes).
-				Int64("job_id", job.ID).
-				Msg("publish flow complete")
-		} else {
-			w.logger.Warn().Int64("job_id", job.ID).Msg("publish requested but edge token or gateway URL not available; skipping")
-			os.RemoveAll(workspaceDir)
-		}
 	}
 
 	// Mark job as successful
