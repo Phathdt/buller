@@ -181,6 +181,33 @@ func TestGateway_UsageRecorded(t *testing.T) {
 	require.Greater(t, rec.records[0].LatencyMs, int64(-1))
 }
 
+func TestGateway_TokensExtracted_NonStreaming(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"msg-1","type":"message","usage":{"input_tokens":42,"output_tokens":17,"cache_creation_input_tokens":5,"cache_read_input_tokens":3}}`))
+	}))
+	defer upstream.Close()
+
+	rec := &stubRecorder{}
+	ssrf := &security.SSRFGuard{AllowLocalhost: true}
+	gw := buildGatewaySecured(t, upstream, rec, ssrf, nil)
+
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+	r := requestWithClaims(t, body, makeClaims([]string{"anthropic"}))
+	w := httptest.NewRecorder()
+
+	gw.ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Len(t, rec.records, 1)
+	got := rec.records[0]
+	require.Equal(t, 42, got.InputTokens)
+	require.Equal(t, 17, got.OutputTokens)
+	require.Equal(t, 5, got.CacheWriteTokens)
+	require.Equal(t, 3, got.CacheReadTokens)
+	require.Greater(t, got.CostUSD, 0.0)
+}
+
 func TestGateway_ContextCancelled_GatewayReturns(t *testing.T) {
 	// started fires when the upstream handler is running, so we know the
 	// proxy has actually initiated the upstream call before we cancel.

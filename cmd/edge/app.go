@@ -11,6 +11,7 @@ import (
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/database"
 	"github.com/phathdt/buller/internal/github/credential"
 	"github.com/phathdt/buller/internal/llm/gateway"
 	"github.com/phathdt/buller/internal/llm/keys"
@@ -24,9 +25,9 @@ import (
 	jiramcp "github.com/phathdt/buller/internal/mcp/providers/jira"
 	notionmcp "github.com/phathdt/buller/internal/mcp/providers/notion"
 	"github.com/phathdt/buller/internal/mcp/registry"
+	gitproxy "github.com/phathdt/buller/internal/proxy/gitproxy"
 	goproxy "github.com/phathdt/buller/internal/proxy/goproxy"
 	npmproxy "github.com/phathdt/buller/internal/proxy/npm"
-	gitproxy "github.com/phathdt/buller/internal/proxy/gitproxy"
 	"github.com/phathdt/buller/internal/security"
 	edgesync "github.com/phathdt/buller/internal/sync"
 	"github.com/prometheus/client_golang/prometheus"
@@ -74,7 +75,18 @@ func Run(ctx context.Context) error {
 	providerSet := map[string]providers.Provider{
 		anthropicAdapter.Name(): anthropicAdapter,
 	}
-	usageRecorder := usage.NewInMemoryRecorder()
+	// Connect to Postgres for usage metering. A missing or unreachable database
+	// is non-fatal: the edge falls back to in-memory accumulation and logs a
+	// warning so operators notice the degraded state.
+	var usageRecorder usage.Recorder
+	db, dbErr := database.Connect(ctx, cfg.DatabaseURL)
+	if dbErr != nil {
+		logger.Warn().Err(dbErr).Msg("edge database unavailable; usage records will be accumulated in memory only")
+		usageRecorder = usage.NewInMemoryRecorder()
+	} else {
+		defer db.Close()
+		usageRecorder = usage.NewDBRecorder(db, logger)
+	}
 	// Security stack: SSRF guard, audit logger, and per-jti rate limiter.
 	ssrfGuard := &security.SSRFGuard{AllowLocalhost: cfg.EdgeAllowLocalhost}
 	auditor := security.NewZerologAuditLogger(logger)

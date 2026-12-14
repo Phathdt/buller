@@ -72,6 +72,8 @@ type Job struct {
 	ContainerHost *string `json:"container_host"`
 	// Port where agent HTTP service is listening
 	ContainerPort *int32 `json:"container_port"`
+	// Timestamp of last update, used by lease reaper
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 // Per-step logs for each job execution
@@ -82,6 +84,60 @@ type JobLog struct {
 	Timestamp pgtype.Timestamptz `json:"timestamp"`
 	Line      string             `json:"line"`
 	Stream    string             `json:"stream"`
+}
+
+// LLM provider configurations managed by the Control Plane
+type LlmProvider struct {
+	ID        pgtype.UUID        `json:"id"`
+	OrgID     string             `json:"org_id"`
+	Alias     string             `json:"alias"`
+	BaseUrl   string             `json:"base_url"`
+	Enabled   bool               `json:"enabled"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type LlmUsageRecord struct {
+	ID               pgtype.UUID        `json:"id"`
+	JobID            string             `json:"job_id"`
+	OrgID            string             `json:"org_id"`
+	Provider         string             `json:"provider"`
+	Model            string             `json:"model"`
+	InputTokens      int32              `json:"input_tokens"`
+	OutputTokens     int32              `json:"output_tokens"`
+	CacheWriteTokens int32              `json:"cache_write_tokens"`
+	CacheReadTokens  int32              `json:"cache_read_tokens"`
+	CostUsd          pgtype.Numeric     `json:"cost_usd"`
+	LatencyMs        int64              `json:"latency_ms"`
+	StatusCode       int32              `json:"status_code"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+// MCP provider configurations managed by the Control Plane
+type McpProvider struct {
+	ID        pgtype.UUID        `json:"id"`
+	OrgID     string             `json:"org_id"`
+	Alias     string             `json:"alias"`
+	McpUrl    string             `json:"mcp_url"`
+	Enabled   bool               `json:"enabled"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Project-level LLM provider access grants
+type ProjectLlmBinding struct {
+	ID         pgtype.UUID        `json:"id"`
+	ProjectID  string             `json:"project_id"`
+	ProviderID pgtype.UUID        `json:"provider_id"`
+	Permission string             `json:"permission"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+// Project-level MCP provider access grants
+type ProjectMcpBinding struct {
+	ID         pgtype.UUID        `json:"id"`
+	ProjectID  string             `json:"project_id"`
+	ProviderID pgtype.UUID        `json:"provider_id"`
+	Permission string             `json:"permission"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
 // Active runners with heartbeat tracking

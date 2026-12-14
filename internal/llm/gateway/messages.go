@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phathdt/buller/internal/auth"
+	"github.com/phathdt/buller/internal/llm/pricing"
 	"github.com/phathdt/buller/internal/llm/usage"
 )
 
@@ -130,19 +131,29 @@ func (g *LLMGateway) ServeMessages(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	rw := &statusCapture{ResponseWriter: w, code: http.StatusOK}
+	rw := newBodyTee(w)
 	proxy.ServeHTTP(rw, r)
 
 	latencyMs := time.Since(start).Milliseconds()
+	in, out, cacheW, cacheR := rw.Tokens()
+	var costUSD float64
+	if p, ok := pricing.PriceForModel(route.Model); ok {
+		costUSD = pricing.Calculate(p, in, out, cacheW, cacheR)
+	}
 	g.recorder.Record(usage.UsageRecord{
-		Provider:   route.Provider,
-		Model:      route.Model,
-		LatencyMs:  latencyMs,
-		StatusCode: rw.code,
-		JobID:      claims.JobID,
-		OrgID:      claims.OrgID,
+		Provider:         route.Provider,
+		Model:            route.Model,
+		InputTokens:      in,
+		OutputTokens:     out,
+		CacheWriteTokens: cacheW,
+		CacheReadTokens:  cacheR,
+		CostUSD:          costUSD,
+		LatencyMs:        latencyMs,
+		StatusCode:       rw.StatusCode(),
+		JobID:            claims.JobID,
+		OrgID:            claims.OrgID,
 	})
-	g.emitAuditEvent(traceID, claims, route.Provider, route.Model, rw.code, latencyMs, false, "")
+	g.emitAuditEvent(traceID, claims, route.Provider, route.Model, rw.StatusCode(), latencyMs, false, "")
 }
 
 // rewriteModelField replaces the top-level "model" value in a JSON body while

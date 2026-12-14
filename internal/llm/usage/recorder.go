@@ -5,14 +5,17 @@ import "sync"
 
 // UsageRecord captures metadata about a single proxied LLM request.
 type UsageRecord struct {
-	Provider     string
-	Model        string
-	InputTokens  int
-	OutputTokens int
-	LatencyMs    int64
-	StatusCode   int
-	JobID        string
-	OrgID        string
+	Provider         string
+	Model            string
+	InputTokens      int
+	OutputTokens     int
+	CacheWriteTokens int // cache_creation_input_tokens
+	CacheReadTokens  int // cache_read_input_tokens
+	CostUSD          float64
+	LatencyMs        int64
+	StatusCode       int
+	JobID            string
+	OrgID            string
 }
 
 // Recorder records LLM usage metadata after each proxied request.

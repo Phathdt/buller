@@ -58,6 +58,25 @@ steps:
 
 See [ext/README.md](../ext/README.md) for complete action documentation.
 
+### Edge Gateway — LLM Usage Metering
+
+Edge Gateway records per-request token counts and cost to Postgres when `DATABASE_URL` is reachable. Without a reachable database it falls back to an in-memory recorder and logs a warning, so the binary still starts.
+
+**DATABASE_URL**
+
+Postgres connection string used by both the main server and the Edge command.
+
+Default: `postgres://buller:buller_password@localhost:5432/buller?sslmode=disable`
+
+Run migrations before starting:
+
+```bash
+make migrate
+# or: goose -dir internal/database/migrations postgres "$DATABASE_URL" up
+```
+
+The migration `20261214000000_add_llm_usage_records.sql` creates the `llm_usage_records` table (columns: `id`, `job_id`, `org_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cache_write_tokens`, `cache_read_tokens`, `cost_usd`, `latency_ms`, `status_code`, `created_at`).
+
 ## Docker Requirements
 
 ### Local Development
