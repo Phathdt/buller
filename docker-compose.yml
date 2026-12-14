@@ -175,6 +175,11 @@ services:
       # Go module proxy — private module prefixes resolved by the Edge via GitHub.
       GO_PRIVATE_MODULES: "${GO_PRIVATE_MODULES:-}"
       # GO_UPSTREAM_PROXY: "${GO_UPSTREAM_PROXY:-https://proxy.golang.org}"
+
+      # Git Smart HTTP proxy — job containers clone private repos through the
+      # Edge Gateway; credentials are never injected into containers directly.
+      # GIT_ALLOWED_HOSTS limits which upstream git hosts the proxy may reach.
+      GIT_ALLOWED_HOSTS: "${GIT_ALLOWED_HOSTS:-github.com}"
     depends_on:
       - github-mcp
     restart: unless-stopped

@@ -43,6 +43,20 @@ const (
 	goProxyEnvVar   = "GOPROXY"
 	goNoSumDBEnvVar = "GONOSUMDB"
 	goPrivateEnvVar = "GOPRIVATE"
+
+	// Git Smart HTTP proxy env vars injected into the container so git clones
+	// of https://github.com/... URLs transparently route through the Edge
+	// Gateway's /git/ prefix. GIT_CONFIG_COUNT/KEY/VALUE is the git multi-config
+	// env mechanism; url.<base>.insteadOf rewrites remote URLs before git
+	// resolves them, so agent scripts and Dockerfiles need no changes.
+	gitConfigCountEnvVar  = "GIT_CONFIG_COUNT"
+	gitConfigKey0EnvVar   = "GIT_CONFIG_KEY_0"
+	gitConfigValue0EnvVar = "GIT_CONFIG_VALUE_0"
+
+	// gitInsteadOfValue is the GitHub HTTPS base URL that git rewrites to the
+	// Edge Gateway git proxy. The key suffix ".insteadOf" is built dynamically
+	// from the configured proxy URL so it matches the actual gateway address.
+	gitInsteadOfValue = "https://github.com/"
 )
 
 // TokenClient fetches execution JWTs from the Control Plane at job dispatch
@@ -143,6 +157,11 @@ type AgentEnvOptions struct {
 	// which GONOSUMDB and GOPRIVATE are set, suppressing checksum database
 	// lookups for private modules.
 	GONoSumPaths string
+	// GitProxyURL is the Edge Gateway git proxy base URL. When non-empty,
+	// GIT_CONFIG_COUNT/KEY/VALUE are injected so git rewrites all
+	// https://github.com/ clone URLs to route through the Edge Gateway.
+	// Example: "http://edge-gateway:9090/git/"
+	GitProxyURL string
 }
 
 // BuildEdgeEnv returns the container env additions for Edge Gateway access.
@@ -201,6 +220,19 @@ func BuildEdgeEnv(existing map[string]string, token, gatewayURL string, agentOpt
 			env[goPrivateEnvVar] = agentOpts.GONoSumPaths
 		}
 	}
+
+	// Git Smart HTTP proxy: rewrite all https://github.com/ clone URLs inside
+	// the container to route through the Edge Gateway's /git/ prefix. The
+	// GIT_CONFIG_COUNT/KEY/VALUE mechanism is the standard multi-config env
+	// approach; url.<base>.insteadOf is applied by git before any network call.
+	// Raw credentials are never injected; the Edge injects them upstream.
+	if agentOpts.GitProxyURL != "" {
+		insteadOfKey := "url." + agentOpts.GitProxyURL + ".insteadOf"
+		env[gitConfigCountEnvVar] = "1"
+		env[gitConfigKey0EnvVar] = insteadOfKey
+		env[gitConfigValue0EnvVar] = gitInsteadOfValue
+	}
+
 	return env
 }
 

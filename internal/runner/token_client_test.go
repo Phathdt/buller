@@ -201,3 +201,37 @@ func TestBuildEdgeEnvGoProxyWithoutPrivatePaths_OmitsSumDBVars(t *testing.T) {
 		t.Fatal("GOPRIVATE must be absent when GONoSumPaths is empty")
 	}
 }
+
+func TestBuildEdgeEnvInjectsGitProxyConfig(t *testing.T) {
+	const edgeURL = "http://edge-gateway:9090"
+	gitProxyURL := edgeURL + "/git/"
+
+	env := BuildEdgeEnv(nil, "tok", edgeURL, AgentEnvOptions{
+		GitProxyURL: gitProxyURL,
+	})
+
+	if got := env[gitConfigCountEnvVar]; got != "1" {
+		t.Fatalf("GIT_CONFIG_COUNT = %q, want \"1\"", got)
+	}
+	wantKey := "url." + gitProxyURL + ".insteadOf"
+	if got := env[gitConfigKey0EnvVar]; got != wantKey {
+		t.Fatalf("GIT_CONFIG_KEY_0 = %q, want %q", got, wantKey)
+	}
+	if got := env[gitConfigValue0EnvVar]; got != "https://github.com/" {
+		t.Fatalf("GIT_CONFIG_VALUE_0 = %q, want \"https://github.com/\"", got)
+	}
+}
+
+func TestBuildEdgeEnvWithoutGitProxy_OmitsGitConfigVars(t *testing.T) {
+	env := BuildEdgeEnv(nil, "tok", "http://edge-gateway:9090", AgentEnvOptions{})
+
+	if _, ok := env[gitConfigCountEnvVar]; ok {
+		t.Fatal("GIT_CONFIG_COUNT must be absent when GitProxyURL is empty")
+	}
+	if _, ok := env[gitConfigKey0EnvVar]; ok {
+		t.Fatal("GIT_CONFIG_KEY_0 must be absent when GitProxyURL is empty")
+	}
+	if _, ok := env[gitConfigValue0EnvVar]; ok {
+		t.Fatal("GIT_CONFIG_VALUE_0 must be absent when GitProxyURL is empty")
+	}
+}

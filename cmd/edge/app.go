@@ -24,6 +24,7 @@ import (
 	"github.com/phathdt/buller/internal/mcp/registry"
 	goproxy "github.com/phathdt/buller/internal/proxy/goproxy"
 	npmproxy "github.com/phathdt/buller/internal/proxy/npm"
+	gitproxy "github.com/phathdt/buller/internal/proxy/gitproxy"
 	"github.com/phathdt/buller/internal/security"
 	edgesync "github.com/phathdt/buller/internal/sync"
 	"github.com/prometheus/client_golang/prometheus"
@@ -165,7 +166,16 @@ func Run(ctx context.Context) error {
 		Logger:          logger,
 	})
 
-	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter, githubCred, npmHandler, goHandler)
+	// Git Smart HTTP proxy handler: forwards clone/fetch requests to upstream
+	// git hosts with credential injection. Shares the GitHub credential provider.
+	// Push (git-receive-pack) is always rejected by the handler.
+	gitHandler := gitproxy.NewHandler(gitproxy.Config{
+		GitHubCred:   githubCred,
+		AllowedHosts: splitCSV(cfg.GitAllowedHosts),
+		Logger:       logger,
+	})
+
+	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter, githubCred, npmHandler, goHandler, gitHandler)
 
 	// Mount /metrics before starting. The auth middleware skips this path so
 	// the Prometheus scraper can reach it without a bearer token.
