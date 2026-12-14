@@ -31,6 +31,9 @@ func TestAdapter_StubMode_ListTools(t *testing.T) {
 	require.True(t, names["create_pull_request"], "expected create_pull_request in stub list")
 	require.True(t, names["get_file_contents"], "expected get_file_contents in stub list")
 	require.True(t, names["create_issue"], "expected create_issue in stub list")
+	require.True(t, names["create_branch"], "expected create_branch in stub list")
+	require.True(t, names["push_files"], "expected push_files in stub list")
+	require.True(t, names["list_branches"], "expected list_branches in stub list")
 }
 
 // TestAdapter_StubMode_CallTool verifies the stub call returns a synthetic

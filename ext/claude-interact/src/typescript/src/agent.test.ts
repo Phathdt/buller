@@ -151,4 +151,40 @@ describe("Agent", () => {
 
     await assert.rejects(agent.handleMessage("hi"), /without a result message/);
   });
+
+  it("does not set mcpServers when edgeUrl or edgeToken is missing", async () => {
+    const calls: Recorded[] = [];
+    const agentNoUrl = new Agent({
+      queryFn: fakeQuery([resultSuccess("ok")], calls),
+      edgeToken: "jwt-only",
+    });
+    await agentNoUrl.handleMessage("hi");
+    assert.equal(calls[0].options.mcpServers, undefined, "no mcpServers without edgeUrl");
+
+    calls.length = 0;
+    const agentNoToken = new Agent({
+      queryFn: fakeQuery([resultSuccess("ok")], calls),
+      edgeUrl: "http://edge:9090",
+    });
+    await agentNoToken.handleMessage("hi");
+    assert.equal(calls[0].options.mcpServers, undefined, "no mcpServers without edgeToken");
+  });
+
+  it("sets mcpServers.edge when both edgeUrl and edgeToken are provided", async () => {
+    const calls: Recorded[] = [];
+    const agent = new Agent({
+      queryFn: fakeQuery([resultSuccess("ok")], calls),
+      edgeUrl: "http://edge:9090",
+      edgeToken: "test-jwt",
+    });
+    await agent.handleMessage("hi");
+
+    const mcp = calls[0].options.mcpServers as Record<string, unknown> | undefined;
+    assert.ok(mcp, "mcpServers should be set");
+    assert.ok("edge" in mcp, "mcpServers.edge should be present");
+    const edge = mcp.edge as Record<string, unknown>;
+    assert.equal(edge.type, "http");
+    assert.equal(edge.url, "http://edge:9090/mcp");
+    assert.deepEqual(edge.headers, { Authorization: "Bearer test-jwt" });
+  });
 });

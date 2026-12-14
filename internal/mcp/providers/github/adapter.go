@@ -32,14 +32,29 @@ var stubTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"},"head":{"type":"string"},"base":{"type":"string"}},"required":["title","head","base"]}`),
 	},
 	{
-		Name:        "get_file_contents",
-		Description: "Read a file from a GitHub repository",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"}},"required":["owner","repo","path"]}`),
+		Name:        "create_branch",
+		Description: "Create a new branch in a GitHub repository (write op — requires tool_permissions.github=write)",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}`),
 	},
 	{
 		Name:        "create_issue",
 		Description: "Create a GitHub issue (write op — requires tool_permissions.github=write)",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"title":{"type":"string"}},"required":["owner","repo","title"]}`),
+	},
+	{
+		Name:        "get_file_contents",
+		Description: "Read a file from a GitHub repository",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"}},"required":["owner","repo","path"]}`),
+	},
+	{
+		Name:        "list_branches",
+		Description: "List branches in a GitHub repository",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}`),
+	},
+	{
+		Name:        "push_files",
+		Description: "Push one or more files to a branch (write op — requires tool_permissions.github=write)",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},"message":{"type":"string"}},"required":["owner","repo","branch","files","message"]}`),
 	},
 }
 

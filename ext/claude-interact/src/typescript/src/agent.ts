@@ -29,6 +29,10 @@ export interface AgentOptions {
   maxTurns?: number;
   queryFn?: QueryFn;
   onEvent?: (event: ToolEvent) => void;
+  /** Edge gateway URL for MCP tool access, e.g. http://edge:9090 */
+  edgeUrl?: string;
+  /** Bearer token for the Edge MCP endpoint (EDGE_JWT from the runner) */
+  edgeToken?: string;
 }
 
 export interface AgentResponse {
@@ -61,6 +65,8 @@ export class Agent {
   private readonly maxTurns: number;
   private readonly queryFn: QueryFn;
   private readonly onEvent: (event: ToolEvent) => void;
+  private readonly edgeUrl?: string;
+  private readonly edgeToken?: string;
   private sessionId?: string;
 
   constructor(options: AgentOptions = {}) {
@@ -70,6 +76,8 @@ export class Agent {
     this.queryFn = options.queryFn ?? query;
     this.onEvent =
       options.onEvent ?? ((event) => console.log(`EVENT: ${JSON.stringify(event)}`));
+    this.edgeUrl = options.edgeUrl;
+    this.edgeToken = options.edgeToken;
   }
 
   get session(): string | undefined {
@@ -91,6 +99,7 @@ export class Agent {
       // agent should behave deterministically and not execute repo-defined hooks.
       settingSources: [],
       ...(this.sessionId ? { resume: this.sessionId } : {}),
+      ...(this.buildMcpServers()),
     };
 
     let result: SDKResultMessage | undefined;
@@ -141,6 +150,27 @@ export class Agent {
     };
   }
 
+  /**
+   * Builds the mcpServers option when Edge gateway credentials are available.
+   * Returns an empty object when edgeUrl or edgeToken is missing so the SDK
+   * behaves exactly as before — no MCP servers configured.
+   *
+   * Tool names from the edge server will appear as mcp__edge__github__<tool>
+   * in tool_calls, e.g. mcp__edge__github__create_pull_request.
+   */
+  private buildMcpServers(): Pick<Options, "mcpServers"> {
+    if (!this.edgeUrl || !this.edgeToken) return {};
+    return {
+      mcpServers: {
+        edge: {
+          type: "http" as const,
+          url: `${this.edgeUrl}/mcp`,
+          headers: { Authorization: `Bearer ${this.edgeToken}` },
+        },
+      },
+    };
+  }
+
   private emitFileCreated(filePath: unknown): void {
     if (typeof filePath !== "string" || filePath === "") return;
 
@@ -155,3 +185,4 @@ export class Agent {
     this.onEvent({ type: "file_created", path: eventPath });
   }
 }
+

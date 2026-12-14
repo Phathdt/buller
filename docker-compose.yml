@@ -45,6 +45,14 @@ services:
       BULLER_ARTIFACT_S3_REGION: us-east-1
       BULLER_ARTIFACT_ACCESS_KEY_ID: test
       BULLER_ARTIFACT_SECRET_ACCESS_KEY: test
+      # Signs execution JWTs consumed by the Edge Gateway — must match
+      # EDGE_JWT_SECRET on the edge-gateway service.
+      EDGE_JWT_SECRET: "${EDGE_JWT_SECRET:?set EDGE_JWT_SECRET in your environment or .env file}"
+      # Service token shared with Edge Gateway and Runner for config sync and
+      # execution-token issuance (X-Service-Token header).
+      EDGE_CP_TOKEN: "${EDGE_CP_TOKEN:-}"
+      # Lifetime of execution JWTs issued for job containers.
+      EDGE_TOKEN_TTL: "${EDGE_TOKEN_TTL:-15m}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,6 +90,20 @@ services:
       BULLER_ARTIFACT_S3_REGION: us-east-1
       BULLER_ARTIFACT_ACCESS_KEY_ID: test
       BULLER_ARTIFACT_SECRET_ACCESS_KEY: test
+
+      # Edge Gateway integration — runner injects these two vars into every
+      # job container. EDGE_JWT is issued per-job by the Control Plane.
+      EDGE_URL: "http://edge-gateway:9090"
+      CONTROL_PLANE_URL: "http://control-plane:8080"
+      EDGE_CP_TOKEN: "${EDGE_CP_TOKEN:-}"
+
+      # Default model injected as ANTHROPIC_MODEL into the container env.
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-claude-sonnet-5-5}"
+
+      # GitHub credential for runner-side repo checkout is fetched at job
+      # runtime from the Edge Gateway via GET /internal/github-token using
+      # EDGE_URL + EDGE_CP_TOKEN above; the runner env no longer carries the
+      # checkout PAT itself.
     volumes:
       # Docker socket for container management
       # SECURITY WARNING: Grants root-equivalent host access
@@ -118,6 +140,60 @@ services:
     environment:
       EDGE_PORT: "9090"
       EDGE_JWT_SECRET: "${EDGE_JWT_SECRET:?set EDGE_JWT_SECRET in your environment or .env file}"
+
+      # Service-to-service auth with the Control Plane (config sync) and the
+      # Runner (execution token issuance). Must match EDGE_CP_TOKEN on those
+      # services; leave empty to disable the X-Service-Token check.
+      EDGE_CP_TOKEN: "${EDGE_CP_TOKEN:-}"
+      CONTROL_PLANE_URL: "http://control-plane:8080"
+      EDGE_CONFIG_SYNC_INTERVAL: "${EDGE_CONFIG_SYNC_INTERVAL:-30s}"
+
+      # LLM Gateway upstream credentials — Edge-only, never injected into
+      # job containers. Containers call /v1/chat/completions and /v1/messages
+      # on this gateway with their execution JWT instead.
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      # ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:-}"
+      # EDGE_MODEL_ROUTES: "${EDGE_MODEL_ROUTES:-}"
+
+      # MCP Gateway upstream — GitHub MCP server. When GITHUB_MCP_URL is empty
+      # the adapter runs in stub mode (fixed tool list) for local testing.
+      GITHUB_MCP_URL: "http://github-mcp:8843/mcp"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:?set GITHUB_TOKEN in your environment or .env file}"
+
+      # GitHub App credentials (alternative to GITHUB_TOKEN PAT).
+      # When GITHUB_APP_ID is set, Edge mints installation tokens instead of using the PAT.
+      # Private key may be raw PEM or base64-encoded PEM (single-line env var).
+      # GITHUB_APP_ID: "${GITHUB_APP_ID:-}"
+      # GITHUB_APP_INSTALLATION_ID: "${GITHUB_APP_INSTALLATION_ID:-}"
+      # GITHUB_APP_PRIVATE_KEY: "${GITHUB_APP_PRIVATE_KEY:-}"
+
+      # npm registry proxy — Edge-only credentials for private scopes.
+      NPM_TOKEN: "${NPM_TOKEN:-}"
+      NPM_PRIVATE_SCOPES: "${NPM_PRIVATE_SCOPES:-}"
+      # NPM_UPSTREAM_REGISTRY: "${NPM_UPSTREAM_REGISTRY:-https://registry.npmjs.org}"
+
+      # Go module proxy — private module prefixes resolved by the Edge via GitHub.
+      GO_PRIVATE_MODULES: "${GO_PRIVATE_MODULES:-}"
+      # GO_UPSTREAM_PROXY: "${GO_UPSTREAM_PROXY:-https://proxy.golang.org}"
+    depends_on:
+      - github-mcp
+    restart: unless-stopped
+    networks:
+      - buller-network
+
+  github-mcp:
+    # Official GitHub MCP server (github/github-mcp-server). Holds the GitHub
+    # PAT server-side; job containers never see GitHub credentials — they call
+    # the Edge MCP gateway with their execution JWT instead.
+    image: ghcr.io/github/github-mcp-server:latest
+    environment:
+      GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN:?set GITHUB_TOKEN in your environment or .env file}"
+      # Write ops (push_files, create_branch, create_pull_request) require
+      # read-write mode.
+      GITHUB_READ_ONLY: "false"
+      GITHUB_TOOLSETS: "repos,issues,pull_requests"
+    expose:
+      - "8843"
     restart: unless-stopped
     networks:
       - buller-network
@@ -130,6 +206,7 @@ services:
       - "3000:80"
     depends_on:
       - control-plane
+      - edge-gateway
     restart: unless-stopped
     networks:
       - buller-network

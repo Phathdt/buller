@@ -117,6 +117,71 @@ func TestResolveAllowedProviders_SortedOutput(t *testing.T) {
 	require.Equal(t, []string{"aaa", "mmm", "zzz"}, allowed)
 }
 
+func TestResolveJobClaims_NoPushOptIn_NoGithub(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-1", Alias: "github", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "github")
+}
+
+func TestResolveJobClaims_PushOptIn_AddsGithubWrite(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-1", Alias: "github", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_PUSH_CHANGES": "true",
+	})
+
+	require.Equal(t, []string{"anthropic", "github"}, allowed)
+	require.Equal(t, "write", perms["github"])
+	require.Equal(t, "read", perms["anthropic"])
+}
+
+func TestResolveJobClaims_PushOptIn_WithoutGithubProvider_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-1", Alias: "github", Enabled: false}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_PUSH_CHANGES": "true",
+	})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "github")
+}
+
+func TestResolveJobClaims_PushOptIn_AliasNotGithub_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-1", Alias: "slack", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_PUSH_CHANGES": "1",
+	})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "github")
+}
+
+func TestResolveJobClaims_PushOptIn_AlreadyAllowed_StillWrite(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-1", Alias: "github", Enabled: true}}
+	mcpBindings := []edgesync.ProjectMCPBindingEntry{
+		{ID: "b1", ProjectID: "proj-1", ProviderID: "m-1", Permission: "write"},
+	}
+
+	// MCP bindings are not consulted for alias grants; the github alias may
+	// already appear via an LLM alias collision. The write grant must hold
+	// regardless.
+	allowed, perms := resolveJobClaims(llm, nil, mcp, mcpBindings, map[string]string{
+		"BULLER_PUSH_CHANGES": "yes",
+	})
+
+	require.Equal(t, []string{"anthropic", "github"}, allowed)
+	require.Equal(t, "write", perms["github"])
+}
+
 func TestServiceAuthRejectsWrongToken(t *testing.T) {
 	app := fiber.New()
 	t.Cleanup(func() { _ = app.Shutdown() })
