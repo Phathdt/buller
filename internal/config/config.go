@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"time"
 )
 
 // Config holds application configuration
@@ -40,6 +41,79 @@ type Config struct {
 	// Edge Gateway
 	EdgePort      string // EDGE_PORT, default "9090"
 	EdgeJWTSecret string // EDGE_JWT_SECRET, required (validated in cmd/edge/app.go)
+
+	// Edge Gateway security hardening
+	// EdgeAllowLocalhost permits loopback upstream targets (dev/test only).
+	EdgeAllowLocalhost bool    // EDGE_ALLOW_LOCALHOST, default false
+	EdgeRateLimit       float64 // EDGE_RATE_LIMIT, requests/second per jti, default 10
+	EdgeRateBurst       int64   // EDGE_RATE_BURST, burst ceiling per jti, default 20
+
+	// LLM Gateway
+	AnthropicAPIKey  string // ANTHROPIC_API_KEY — only present in Edge Gateway env, never injected into job containers
+	AnthropicBaseURL string // ANTHROPIC_BASE_URL, optional override for the upstream base URL
+
+	// EdgeModelRoutes is a JSON map of model alias → {provider, model} overrides
+	// loaded at startup. Use this to remap a public alias (e.g. "claude-sonnet-5-5")
+	// to a different upstream model name (e.g. "my-sonnet") without touching the
+	// Control Plane. Merged over built-in defaults; CP sync routes take precedence.
+	// Format: {"claude-sonnet-5-5":{"provider":"anthropic","model":"my-sonnet"}}
+	EdgeModelRoutes string // EDGE_MODEL_ROUTES (JSON), optional
+
+	// MCP Gateway — GitHub MCP provider
+	// GitHubMCPURL is the URL of the upstream GitHub MCP server (e.g. http://github-mcp:8080).
+	// When empty the GitHub adapter runs in stub mode.
+	// Not injected into job containers.
+	GitHubMCPURL string // GITHUB_MCP_URL, optional (empty → stub mode)
+	// GitHubToken is the Bearer token used to authenticate with the GitHub MCP server.
+	// Not injected into job containers.
+	GitHubToken string // GITHUB_TOKEN
+
+	// Control Plane integration — config sync
+	// ControlPlaneURL is the base URL of the Control Plane API used by the Edge
+	// Gateway config syncer and by the Runner token client.
+	// When empty, config sync is disabled and the Edge Gateway keeps its static
+	// configuration. Example: http://control-plane:8080.
+	ControlPlaneURL string // CONTROL_PLANE_URL
+	// EdgeCPToken is the service token sent as "X-Service-Token" to Control Plane
+	// endpoints that require service authentication (edge config sync, job token
+	// issuance). Never logged.
+	EdgeCPToken string // EDGE_CP_TOKEN
+	// EdgeConfigSyncInterval is how often the Edge Gateway pulls config from the
+	// Control Plane. Default 30s.
+	EdgeConfigSyncInterval time.Duration // EDGE_CONFIG_SYNC_INTERVAL
+
+	// Metrics / observability
+	// MetricsEnabled controls whether the Prometheus /metrics endpoint is
+	// registered on the Edge Gateway app. Default true.
+	MetricsEnabled bool // METRICS_ENABLED
+	// MetricsPath is the HTTP path at which Prometheus metrics are served.
+	// Default /metrics.
+	MetricsPath string // METRICS_PATH
+
+	// Runner — agent config (injected into job containers as env vars)
+	// AgentModel is the default LLM model passed to the agent SDK inside the
+	// container. Individual actions may override it. Maps to ANTHROPIC_MODEL env
+	// in the container. Default "claude-sonnet-5-5".
+	AgentModel string // ANTHROPIC_MODEL
+	// AgentBaseURL is the LLM-compatible base URL the agent SDK should target.
+	// When set it is injected as ANTHROPIC_BASE_URL into the container env,
+	// pointing the SDK at the Edge Gateway instead of api.anthropic.com.
+	// Default "" — resolved at runtime to EdgeGatewayURL (all agent traffic
+	// flows through the gateway). Set an explicit value only to override.
+	AgentBaseURL string // BULLER_AGENT_BASE_URL
+	// AgentAuthScheme controls which credential header the SDK sends.
+	// "bearer" (default) → ANTHROPIC_AUTH_TOKEN; Edge auth middleware requires Bearer.
+	// "x-api-key" → ANTHROPIC_API_KEY; only valid if Edge accepts x-api-key header.
+	// In buller the credential injected is always EDGE_JWT, not a raw provider key.
+	AgentAuthScheme string // BULLER_AGENT_AUTH_SCHEME
+
+	// Runner — edge token issuance
+	// EdgeTokenTTL is the lifetime of execution tokens issued by the Control
+	// Plane. Default 15m.
+	EdgeTokenTTL time.Duration // EDGE_TOKEN_TTL
+	// EdgeGatewayURL is the Edge Gateway address injected into job containers as
+	// EDGE_URL alongside EDGE_JWT. Default http://edge-gateway:9090.
+	EdgeGatewayURL string // EDGE_URL
 }
 
 // Load reads configuration from environment variables
@@ -69,6 +143,31 @@ func Load() *Config {
 
 		EdgePort:      getEnv("EDGE_PORT", "9090"),
 		EdgeJWTSecret: getEnv("EDGE_JWT_SECRET", ""),
+
+		EdgeAllowLocalhost: getEnv("EDGE_ALLOW_LOCALHOST", "") == "true",
+		EdgeRateLimit:       getEnvFloat("EDGE_RATE_LIMIT", 10),
+		EdgeRateBurst:       getEnvInt("EDGE_RATE_BURST", 20),
+
+		AnthropicAPIKey:  getEnv("ANTHROPIC_API_KEY", ""),
+		AnthropicBaseURL: getEnv("ANTHROPIC_BASE_URL", ""),
+		EdgeModelRoutes:  getEnv("EDGE_MODEL_ROUTES", ""),
+
+		GitHubMCPURL: getEnv("GITHUB_MCP_URL", ""),
+		GitHubToken:  getEnv("GITHUB_TOKEN", ""),
+
+		ControlPlaneURL:        getEnv("CONTROL_PLANE_URL", ""),
+		EdgeCPToken:            getEnv("EDGE_CP_TOKEN", ""),
+		EdgeConfigSyncInterval: getEnvDuration("EDGE_CONFIG_SYNC_INTERVAL", 30*time.Second),
+
+		EdgeTokenTTL:   getEnvDuration("EDGE_TOKEN_TTL", 15*time.Minute),
+		EdgeGatewayURL: getEnv("EDGE_URL", "http://edge-gateway:9090"),
+
+		AgentModel:      getEnv("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+		AgentBaseURL:    getEnv("BULLER_AGENT_BASE_URL", ""),
+		AgentAuthScheme: getEnv("BULLER_AGENT_AUTH_SCHEME", "bearer"),
+
+		MetricsEnabled: getEnvBool("METRICS_ENABLED", true),
+		MetricsPath:    getEnv("METRICS_PATH", "/metrics"),
 	}
 }
 
@@ -92,6 +191,27 @@ func getEnvInt(key string, defaultValue int64) int64 {
 	if value := os.Getenv(key); value != "" {
 		if i, err := strconv.ParseInt(value, 10, 64); err == nil {
 			return i
+		}
+	}
+	return defaultValue
+}
+
+func getEnvDuration(key string, defaultValue time.Duration) time.Duration {
+	if value := os.Getenv(key); value != "" {
+		if d, err := time.ParseDuration(value); err == nil {
+			return d
+		}
+	}
+	return defaultValue
+}
+
+func getEnvBool(key string, defaultValue bool) bool {
+	if value := os.Getenv(key); value != "" {
+		switch value {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
 		}
 	}
 	return defaultValue

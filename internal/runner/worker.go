@@ -32,8 +32,10 @@ const (
 type Worker struct {
 	db              *database.DB
 	runnerID        string
+	cfg             *config.Config
 	backend         backend.Backend
 	artifactStorage storage.ArtifactBackend
+	tokenClient     *TokenClient
 	logger          zerolog.Logger
 	stopCh          chan struct{}
 }
@@ -88,8 +90,10 @@ func NewWorker(db *database.DB, runnerID string, cfg *config.Config, logger zero
 	return &Worker{
 		db:              db,
 		runnerID:        runnerID,
+		cfg:             cfg,
 		backend:         jobBackend,
 		artifactStorage: s3Backend,
+		tokenClient:     NewTokenClient(cfg.ControlPlaneURL, cfg.EdgeCPToken),
 		logger:          logger.With().Str("runner_id", runnerID).Str("component", "worker").Logger(),
 		stopCh:          make(chan struct{}),
 	}, nil
@@ -277,6 +281,23 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 		return fmt.Errorf("failed to parse workflow: %w", err)
 	}
 
+	// Request an execution JWT from the Control Plane and inject Edge access
+	// env into the container. Failures are non-fatal: the job still runs, it
+	// just cannot reach the Edge Gateway. Provider API keys are never part of
+	// the container env.
+	var edgeToken string
+	if w.tokenClient.Enabled() {
+		edgeToken, err = w.tokenClient.IssueJobToken(jobCtx, job.ID)
+		if err != nil {
+			w.logger.Warn().Err(err).Int64("job_id", job.ID).Msg("edge token issuance skipped")
+		}
+	}
+	job.EnvVars = BuildEdgeEnv(job.EnvVars, edgeToken, w.cfg.EdgeGatewayURL, AgentEnvOptions{
+		Model:      w.cfg.AgentModel,
+		BaseURL:    agentBaseURL(w.cfg.AgentBaseURL, w.cfg.EdgeGatewayURL),
+		AuthScheme: w.cfg.AgentAuthScheme,
+	})
+
 	if err := w.backend.Execute(jobCtx, job, workflow); err != nil {
 		// Check if should retry
 		if job.Attempt < job.MaxAttempts {
@@ -365,10 +386,7 @@ func (w *Worker) updateJobFailure(ctx context.Context, jobID int64, errorMsg str
 // calculateBackoff calculates exponential backoff delay
 func calculateBackoff(attempt int) time.Duration {
 	delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
-	if delay > maxBackoffDelay {
-		delay = maxBackoffDelay
-	}
-	return delay
+	return min(delay, maxBackoffDelay)
 }
 
 // startArtifactCleanup periodically deletes expired artifacts from S3 and database

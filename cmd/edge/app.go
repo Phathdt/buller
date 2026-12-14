@@ -10,6 +10,19 @@ import (
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/llm/gateway"
+	"github.com/phathdt/buller/internal/llm/keys"
+	"github.com/phathdt/buller/internal/llm/providers"
+	"github.com/phathdt/buller/internal/llm/providers/anthropic"
+	"github.com/phathdt/buller/internal/llm/router"
+	"github.com/phathdt/buller/internal/llm/usage"
+	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
+	mcpproviders "github.com/phathdt/buller/internal/mcp/providers"
+	githubmcp "github.com/phathdt/buller/internal/mcp/providers/github"
+	"github.com/phathdt/buller/internal/mcp/registry"
+	"github.com/phathdt/buller/internal/security"
+	edgesync "github.com/phathdt/buller/internal/sync"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 )
 
@@ -27,8 +40,100 @@ func Run(ctx context.Context) error {
 	logger.Info().Str("port", cfg.EdgePort).Msg("Starting Buller Edge Gateway")
 
 	validator := auth.NewHMACValidator([]byte(cfg.EdgeJWTSecret))
-	recorder := telemetry.NewInMemoryRecorder()
-	srv := server.New(cfg, logger, validator, recorder)
+
+	// Prometheus metrics: a dedicated registry keeps edge metrics independent
+	// of the process-global default registry. The recorder doubles as the
+	// /metrics endpoint handler.
+	metricsRegistry := prometheus.NewRegistry()
+	recorder := telemetry.NewPrometheusRecorder(metricsRegistry, metricsRegistry)
+
+	// LLM Gateway wiring: router resolves model aliases, the key store resolves
+	// provider API keys from the Edge Gateway's own environment, and the
+	// Anthropic adapter translates OpenAI-compatible requests for /v1/messages.
+	// cfg.AnthropicAPIKey is deliberately NOT forwarded into job containers.
+	modelRouter := router.New()
+	if cfg.EdgeModelRoutes != "" {
+		staticRoutes, err := router.ParseModelRoutes(cfg.EdgeModelRoutes)
+		if err != nil {
+			return fmt.Errorf("EDGE_MODEL_ROUTES: %w", err)
+		}
+		modelRouter.SetRoutes(staticRoutes)
+	}
+	keyStore := keys.NewEnvKeyStore()
+	anthropicAdapter := anthropic.New()
+	if cfg.AnthropicBaseURL != "" {
+		anthropicAdapter = anthropic.NewWithBaseURL(cfg.AnthropicBaseURL)
+	}
+	providerSet := map[string]providers.Provider{
+		anthropicAdapter.Name(): anthropicAdapter,
+	}
+	usageRecorder := usage.NewInMemoryRecorder()
+	// Security stack: SSRF guard, audit logger, and per-jti rate limiter.
+	ssrfGuard := &security.SSRFGuard{AllowLocalhost: cfg.EdgeAllowLocalhost}
+	auditor := security.NewZerologAuditLogger(logger)
+	rateLimiter := security.NewTokenBucketLimiter(cfg.EdgeRateLimit, int(cfg.EdgeRateBurst))
+	// Periodically evict buckets whose execution token has expired so the map
+	// does not grow without bound over the gateway's lifetime.
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				rateLimiter.Cleanup()
+			}
+		}
+	}()
+	llmGateway := gateway.New(modelRouter, keyStore, providerSet, usageRecorder, ssrfGuard, auditor, logger)
+
+	// MCP Gateway stack.
+	// githubAdapter runs in stub mode when GITHUB_MCP_URL is empty.
+	githubAdapter := githubmcp.NewAdapter(cfg.GitHubMCPURL, cfg.GitHubToken, logger)
+	mcpRegistry := registry.New()
+	// Populate registry from each provider at startup. A failure to list tools
+	// is non-fatal: the gateway starts with an empty list for that provider and
+	// logs a warning. This avoids blocking the entire gateway when one upstream
+	// is temporarily unreachable.
+	startupCtx, cancelStartup := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStartup()
+	githubTools, err := githubAdapter.ListTools(startupCtx)
+	if err != nil {
+		logger.Warn().Err(err).Msg("failed to populate GitHub MCP tools at startup; tool list will be empty until restart")
+	} else {
+		mcpRegistry.Register("github", githubTools)
+	}
+	mcpProviderMap := map[string]mcpproviders.MCPProvider{
+		"github": githubAdapter,
+	}
+	mcpGW := mcpgateway.New(mcpRegistry, mcpProviderMap, security.NewArgValidator(), auditor, logger)
+	// Config syncer: pulls LLM/MCP provider config from the Control Plane and
+	// updates the router and registry atomically. Disabled when CONTROL_PLANE_URL
+	// is empty; existing static config remains authoritative in that mode.
+	providerCache := edgesync.NewProviderCache()
+	syncURL := ""
+	if cfg.ControlPlaneURL != "" {
+		syncURL = cfg.ControlPlaneURL + "/api/edge/config"
+	}
+	syncer := edgesync.NewConfigSyncer(edgesync.Config{
+		SyncURL:      syncURL,
+		ServiceToken: cfg.EdgeCPToken,
+		Interval:     cfg.EdgeConfigSyncInterval,
+		Cache:        providerCache,
+		ModelRouter:  modelRouter,
+		ToolRegistry: mcpRegistry,
+		MCPProviders: mcpProviderMap,
+	}, logger)
+	go syncer.Start(ctx)
+
+	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter)
+
+	// Mount /metrics before starting. The auth middleware skips this path so
+	// the Prometheus scraper can reach it without a bearer token.
+	if cfg.MetricsEnabled {
+		srv.RegisterMetrics(cfg.MetricsPath, recorder.Handler())
+	}
 
 	go func() {
 		<-ctx.Done()

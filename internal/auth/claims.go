@@ -12,3 +12,11 @@ type ExecutionClaims struct {
 	ToolPermissions  map[string]string `json:"tool_permissions"`
 	jwt.RegisteredClaims
 }
+
+// claimsKey is an unexported type to prevent context key collisions across packages.
+type claimsKey struct{}
+
+// ClaimsContextKey is used to store and retrieve *ExecutionClaims in a request
+// context. The auth middleware stores claims under this key so that net/http
+// handlers mounted via the Fiber adaptor can retrieve them from r.Context().
+var ClaimsContextKey = claimsKey{}
