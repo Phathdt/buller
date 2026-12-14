@@ -76,7 +76,7 @@ func buildServerWithGateway(t *testing.T, upstream *httptest.Server, rec *usage.
 	ks := &serverStubKeyStore{m: map[string]string{"anthropic": "sk-srv-test"}}
 	prov := &serverStubProvider{baseURL: upstream.URL}
 	gw := llmgateway.New(r, ks, map[string]providers.Provider{prov.Name(): prov}, rec, nil, nil, logger)
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil, nil, nil, nil, nil, nil)
 }
 
 // signedExecTokenWithProviders creates a JWT whose AllowedProviders field
@@ -104,7 +104,7 @@ func newTestServer(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	// llmGateway and mcpGateway are nil — tests only exercise health/auth routes.
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
 func signedExecToken(t *testing.T) string {
@@ -262,7 +262,7 @@ func buildServerWithMCPGateway(t *testing.T) *server.Server {
 	reg.Register("github", tools)
 	mcpGW := mcpgateway.New(reg, map[string]mcpproviders.MCPProvider{"github": prov}, nil, nil, logger)
 
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil, nil, nil, nil, nil, nil)
 }
 
 // buildServerWithRateLimiter wires a Server with a strict per-jti limiter so
@@ -273,7 +273,7 @@ func buildServerWithRateLimiter(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	limiter := security.NewTokenBucketLimiter(0, 1) // one request per jti, no refill
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter, nil, nil, nil, nil, nil)
 }
 
 func TestServer_RateLimit_Returns429AfterBurst(t *testing.T) {
@@ -471,7 +471,7 @@ func buildServerWithGitHubToken(t *testing.T, edgeCPToken string, cred credentia
 	logger := zerolog.New(io.Discard)
 	cfg := &config.Config{EdgeCPToken: edgeCPToken}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, cred, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, cred, nil, nil, nil, nil)
 }
 
 func TestServer_GitHubTokenEndpoint_DisabledWithoutEdgeCPToken(t *testing.T) {
@@ -542,4 +542,121 @@ func TestServer_GitHubTokenEndpoint_ProviderErrorReturns500(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.NotContains(t, string(body), "svc-token")
+}
+
+// stubSummarizer satisfies usage.Summarizer for handler tests without a DB.
+type stubSummarizer struct {
+	jobSummary usage.UsageSummary
+	orgSummary usage.UsageSummary
+}
+
+func (s *stubSummarizer) SummarizeJob(_ context.Context, jobID string) (usage.UsageSummary, error) {
+	s.jobSummary.ScopeID = jobID
+	return s.jobSummary, nil
+}
+func (s *stubSummarizer) SummarizeOrg(_ context.Context, orgID string) (usage.UsageSummary, error) {
+	s.orgSummary.ScopeID = orgID
+	return s.orgSummary, nil
+}
+
+func buildServerWithSummarizer(t *testing.T, sum usage.Summarizer) *server.Server {
+	t.Helper()
+	logger := zerolog.New(io.Discard)
+	cfg := &config.Config{}
+	v := auth.NewHMACValidator([]byte(serverTestSecret))
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil, nil, sum)
+}
+
+func signedTokenForJob(t *testing.T, jobID, orgID string) string {
+	t.Helper()
+	claims := &auth.ExecutionClaims{
+		JobID: jobID,
+		OrgID: orgID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        "jti-usage-" + jobID,
+			Audience:  jwt.ClaimStrings{auth.EdgeAudience},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(serverTestSecret))
+	require.NoError(t, err)
+	return tok
+}
+
+func TestServer_JobUsage_ReturnsAggregatedSummary(t *testing.T) {
+	stub := &stubSummarizer{
+		jobSummary: usage.UsageSummary{
+			Totals: usage.ModelUsage{RequestCount: 3, CostUSD: 0.0012},
+			Models: []usage.ModelUsage{
+				{Provider: "anthropic", Model: "claude-haiku-5-5", RequestCount: 3, CostUSD: 0.0012},
+			},
+		},
+	}
+	s := buildServerWithSummarizer(t, stub)
+	tok := signedTokenForJob(t, "job-42", "org-1")
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage/jobs/job-42", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body map[string]interface{}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.Equal(t, "job-42", body["scope_id"])
+	totals := body["totals"].(map[string]interface{})
+	require.Equal(t, float64(3), totals["request_count"])
+}
+
+func TestServer_JobUsage_ForbiddenForWrongJob(t *testing.T) {
+	s := buildServerWithSummarizer(t, &stubSummarizer{})
+	tok := signedTokenForJob(t, "job-99", "org-1")
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage/jobs/job-other", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+}
+
+func TestServer_OrgUsage_ReturnsAggregatedSummary(t *testing.T) {
+	stub := &stubSummarizer{
+		orgSummary: usage.UsageSummary{
+			Totals: usage.ModelUsage{RequestCount: 10, CostUSD: 0.05},
+		},
+	}
+	s := buildServerWithSummarizer(t, stub)
+	tok := signedTokenForJob(t, "job-1", "org-acme")
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage/orgs/org-acme", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body map[string]interface{}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.Equal(t, "org-acme", body["scope_id"])
+}
+
+func TestServer_OrgUsage_ForbiddenForWrongOrg(t *testing.T) {
+	s := buildServerWithSummarizer(t, &stubSummarizer{})
+	tok := signedTokenForJob(t, "job-1", "org-acme")
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage/orgs/org-other", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+}
+
+func TestServer_UsageEndpoints_404WithoutSummarizer(t *testing.T) {
+	s := buildServerWithSummarizer(t, nil)
+	tok := signedTokenForJob(t, "job-1", "org-1")
+	for _, path := range []string{"/v1/usage/jobs/job-1", "/v1/usage/orgs/org-1"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := s.Test(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		require.Equal(t, http.StatusNotFound, resp.StatusCode, path)
+	}
 }

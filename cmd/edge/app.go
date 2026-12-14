@@ -79,13 +79,17 @@ func Run(ctx context.Context) error {
 	// is non-fatal: the edge falls back to in-memory accumulation and logs a
 	// warning so operators notice the degraded state.
 	var usageRecorder usage.Recorder
+	var usageSummarizer usage.Summarizer
 	db, dbErr := database.Connect(ctx, cfg.DatabaseURL)
 	if dbErr != nil {
 		logger.Warn().Err(dbErr).Msg("edge database unavailable; usage records will be accumulated in memory only")
-		usageRecorder = usage.NewInMemoryRecorder()
+		inMem := usage.NewInMemoryRecorder()
+		usageRecorder = inMem
+		usageSummarizer = usage.NewMemorySummarizer(inMem)
 	} else {
 		defer db.Close()
 		usageRecorder = usage.NewDBRecorder(db, logger)
+		usageSummarizer = usage.NewDBSummarizer(db)
 	}
 	// Security stack: SSRF guard, audit logger, and per-jti rate limiter.
 	ssrfGuard := &security.SSRFGuard{AllowLocalhost: cfg.EdgeAllowLocalhost}
@@ -206,7 +210,7 @@ func Run(ctx context.Context) error {
 		Logger:       logger,
 	})
 
-	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter, githubCred, npmHandler, goHandler, gitHandler)
+	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter, githubCred, npmHandler, goHandler, gitHandler, usageSummarizer)
 
 	// Mount /metrics before starting. The auth middleware skips this path so
 	// the Prometheus scraper can reach it without a bearer token.

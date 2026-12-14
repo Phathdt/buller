@@ -13,6 +13,7 @@ import (
 	"github.com/phathdt/buller/internal/config"
 	"github.com/phathdt/buller/internal/github/credential"
 	llmgateway "github.com/phathdt/buller/internal/llm/gateway"
+	"github.com/phathdt/buller/internal/llm/usage"
 	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
 	"github.com/phathdt/buller/internal/security"
 	"github.com/rs/zerolog"
@@ -29,6 +30,7 @@ type Server struct {
 	npmProxy   fiber.Handler
 	goProxy    fiber.Handler
 	gitProxy   fiber.Handler
+	summarizer usage.Summarizer
 }
 
 // New constructs a Server with middleware and routes registered.
@@ -38,14 +40,14 @@ type Server struct {
 // in which case GET /internal/github-token returns 404. npmProxy, goProxy,
 // and gitProxy may each be nil, in which case their respective route groups
 // are not mounted.
-func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter, githubCred credential.Provider, npmProxy fiber.Handler, goProxy fiber.Handler, gitProxy fiber.Handler) *Server {
+func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter, githubCred credential.Provider, npmProxy fiber.Handler, goProxy fiber.Handler, gitProxy fiber.Handler, summarizer usage.Summarizer) *Server {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // no timeout so SSE streams are never cut off mid-response
 		IdleTimeout:  60 * time.Second,
 	})
 
-	s := &Server{app: app, cfg: cfg, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway, githubCred: githubCred, npmProxy: npmProxy, goProxy: goProxy, gitProxy: gitProxy}
+	s := &Server{app: app, cfg: cfg, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway, githubCred: githubCred, npmProxy: npmProxy, goProxy: goProxy, gitProxy: gitProxy, summarizer: summarizer}
 
 	// Recovery middleware
 	app.Use(func(c fiber.Ctx) error {
@@ -176,6 +178,59 @@ func (s *Server) registerRoutes() {
 	if s.gitProxy != nil {
 		s.app.All("/git/*", s.gitProxy)
 	}
+
+	// Usage metering endpoints. JWT-authenticated like every other route; the
+	// claims embedded in the token must match the path scope, so one job's
+	// token cannot read another job's or org's usage. Mounted only when a
+	// summarizer is wired (Postgres connected, or the in-memory fallback).
+	if s.summarizer != nil {
+		s.app.Get("/v1/usage/jobs/:jobId", s.handleJobUsage)
+		s.app.Get("/v1/usage/orgs/:orgId", s.handleOrgUsage)
+	}
+}
+
+func (s *Server) handleJobUsage(c fiber.Ctx) error {
+	claims, ok := c.Locals("claims").(*auth.ExecutionClaims)
+	if !ok || claims == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+	}
+	jobID := c.Params("jobId")
+	if jobID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "job id is required"})
+	}
+	if claims.JobID != jobID {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "token does not grant access to this job"})
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+	defer cancel()
+	summary, err := s.summarizer.SummarizeJob(ctx, jobID)
+	if err != nil {
+		s.logger.Error().Err(err).Str("job_id", jobID).Msg("failed to summarize job usage")
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to summarize usage"})
+	}
+	return c.JSON(summary)
+}
+
+func (s *Server) handleOrgUsage(c fiber.Ctx) error {
+	claims, ok := c.Locals("claims").(*auth.ExecutionClaims)
+	if !ok || claims == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+	}
+	orgID := c.Params("orgId")
+	if orgID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "org id is required"})
+	}
+	if claims.OrgID != orgID {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "token does not grant access to this org"})
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+	defer cancel()
+	summary, err := s.summarizer.SummarizeOrg(ctx, orgID)
+	if err != nil {
+		s.logger.Error().Err(err).Str("org_id", orgID).Msg("failed to summarize org usage")
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to summarize usage"})
+	}
+	return c.JSON(summary)
 }
 
 // Start begins listening on the given port. It blocks until the server stops.
