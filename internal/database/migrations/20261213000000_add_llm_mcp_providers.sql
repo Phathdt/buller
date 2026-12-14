@@ -1,5 +1,5 @@
+-- +goose Up
 -- Migration: add LLM provider, MCP provider, and project binding tables.
--- Apply after the base init-db.sql schema is in place.
 
 -- LLM provider configurations managed by the Control Plane.
 -- org_id and project_id are TEXT because there is no orgs/projects table yet.
@@ -57,3 +57,13 @@ CREATE INDEX IF NOT EXISTS idx_llm_providers_org ON llm_providers (org_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_providers_org ON mcp_providers (org_id);
 CREATE INDEX IF NOT EXISTS idx_project_llm_bindings_project ON project_llm_bindings (project_id);
 CREATE INDEX IF NOT EXISTS idx_project_mcp_bindings_project ON project_mcp_bindings (project_id);
+
+-- +goose Down
+DROP INDEX IF EXISTS idx_project_mcp_bindings_project;
+DROP INDEX IF EXISTS idx_project_llm_bindings_project;
+DROP INDEX IF EXISTS idx_mcp_providers_org;
+DROP INDEX IF EXISTS idx_llm_providers_org;
+DROP TABLE IF EXISTS project_mcp_bindings;
+DROP TABLE IF EXISTS project_llm_bindings;
+DROP TABLE IF EXISTS mcp_providers;
+DROP TABLE IF EXISTS llm_providers;
