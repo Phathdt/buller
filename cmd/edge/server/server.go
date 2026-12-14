@@ -28,22 +28,24 @@ type Server struct {
 	githubCred credential.Provider
 	npmProxy   fiber.Handler
 	goProxy    fiber.Handler
+	gitProxy   fiber.Handler
 }
 
 // New constructs a Server with middleware and routes registered.
 // llmGateway and mcpGateway may each be nil, in which case the corresponding
 // route is not mounted (used by unit tests that only exercise the health/auth
 // surface). limiter may be nil to skip rate limiting. githubCred may be nil,
-// in which case GET /internal/github-token returns 404. npmProxy and goProxy
-// may each be nil, in which case their respective route groups are not mounted.
-func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter, githubCred credential.Provider, npmProxy fiber.Handler, goProxy fiber.Handler) *Server {
+// in which case GET /internal/github-token returns 404. npmProxy, goProxy,
+// and gitProxy may each be nil, in which case their respective route groups
+// are not mounted.
+func New(cfg *config.Config, logger zerolog.Logger, validator auth.Validator, recorder telemetry.Recorder, llmGateway *llmgateway.LLMGateway, mcpGateway *mcpgateway.MCPGateway, limiter *security.TokenBucketLimiter, githubCred credential.Provider, npmProxy fiber.Handler, goProxy fiber.Handler, gitProxy fiber.Handler) *Server {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // no timeout so SSE streams are never cut off mid-response
 		IdleTimeout:  60 * time.Second,
 	})
 
-	s := &Server{app: app, cfg: cfg, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway, githubCred: githubCred, npmProxy: npmProxy, goProxy: goProxy}
+	s := &Server{app: app, cfg: cfg, logger: logger, llmGateway: llmGateway, mcpGateway: mcpGateway, githubCred: githubCred, npmProxy: npmProxy, goProxy: goProxy, gitProxy: gitProxy}
 
 	// Recovery middleware
 	app.Use(func(c fiber.Ctx) error {
@@ -164,6 +166,15 @@ func (s *Server) registerRoutes() {
 	// is read-only.
 	if s.goProxy != nil {
 		s.app.Get("/goproxy/*", s.goProxy)
+	}
+
+	// Git Smart HTTP proxy. Same unauthenticated, network-isolated posture as
+	// /npm/ and /goproxy/ — the git client cannot send a Bearer JWT to a
+	// credential.helper-rewritten URL without additional configuration in every
+	// image. The handler injects upstream credentials itself; they never reach
+	// the container. git-receive-pack (push) is always rejected by the handler.
+	if s.gitProxy != nil {
+		s.app.All("/git/*", s.gitProxy)
 	}
 }
 

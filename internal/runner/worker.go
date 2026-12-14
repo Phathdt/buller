@@ -313,6 +313,7 @@ func (w *Worker) claimAndExecute(ctx context.Context) error {
 		NPMRegistry:  w.cfg.EdgeGatewayURL + "/npm/",
 		GoProxyURL:   w.cfg.EdgeGatewayURL + "/goproxy",
 		GONoSumPaths: w.cfg.GOPrivateModules,
+		GitProxyURL:  w.cfg.EdgeGatewayURL + "/git/",
 	})
 
 	if err := w.backend.Execute(jobCtx, job, workflow); err != nil {

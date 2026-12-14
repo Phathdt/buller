@@ -76,7 +76,7 @@ func buildServerWithGateway(t *testing.T, upstream *httptest.Server, rec *usage.
 	ks := &serverStubKeyStore{m: map[string]string{"anthropic": "sk-srv-test"}}
 	prov := &serverStubProvider{baseURL: upstream.URL}
 	gw := llmgateway.New(r, ks, map[string]providers.Provider{prov.Name(): prov}, rec, nil, nil, logger)
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), gw, nil, nil, nil, nil, nil, nil)
 }
 
 // signedExecTokenWithProviders creates a JWT whose AllowedProviders field
@@ -104,7 +104,7 @@ func newTestServer(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	// llmGateway and mcpGateway are nil — tests only exercise health/auth routes.
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, nil, nil, nil, nil)
 }
 
 func signedExecToken(t *testing.T) string {
@@ -262,7 +262,7 @@ func buildServerWithMCPGateway(t *testing.T) *server.Server {
 	reg.Register("github", tools)
 	mcpGW := mcpgateway.New(reg, map[string]mcpproviders.MCPProvider{"github": prov}, nil, nil, logger)
 
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, mcpGW, nil, nil, nil, nil, nil)
 }
 
 // buildServerWithRateLimiter wires a Server with a strict per-jti limiter so
@@ -273,7 +273,7 @@ func buildServerWithRateLimiter(t *testing.T) *server.Server {
 	cfg := &config.Config{}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
 	limiter := security.NewTokenBucketLimiter(0, 1) // one request per jti, no refill
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter, nil, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, limiter, nil, nil, nil, nil)
 }
 
 func TestServer_RateLimit_Returns429AfterBurst(t *testing.T) {
@@ -471,7 +471,7 @@ func buildServerWithGitHubToken(t *testing.T, edgeCPToken string, cred credentia
 	logger := zerolog.New(io.Discard)
 	cfg := &config.Config{EdgeCPToken: edgeCPToken}
 	v := auth.NewHMACValidator([]byte(serverTestSecret))
-	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, cred, nil, nil)
+	return server.New(cfg, logger, v, telemetry.NewInMemoryRecorder(), nil, nil, nil, cred, nil, nil, nil)
 }
 
 func TestServer_GitHubTokenEndpoint_DisabledWithoutEdgeCPToken(t *testing.T) {

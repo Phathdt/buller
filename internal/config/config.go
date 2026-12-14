@@ -93,6 +93,14 @@ type Config struct {
 	// GOUpstreamProxy is the upstream Go module proxy for public modules.
 	GOUpstreamProxy string // GO_UPSTREAM_PROXY
 
+	// Git Smart HTTP proxy — job containers clone private repos by targeting
+	// /git/ on the Edge Gateway; the proxy injects a GitHub credential upstream
+	// so containers never hold a git credential themselves.
+	// GitAllowedHosts is a comma-separated list of upstream git hosts the proxy
+	// is permitted to reach. Requests targeting any other host are rejected with
+	// 403 to prevent SSRF. Default: "github.com".
+	GitAllowedHosts string // GIT_ALLOWED_HOSTS, comma-separated
+
 	// Control Plane integration — config sync
 	// ControlPlaneURL is the base URL of the Control Plane API used by the Edge
 	// Gateway config syncer and by the Runner token client.
@@ -203,6 +211,8 @@ func Load() *Config {
 
 		GOPrivateModules: getEnv("GO_PRIVATE_MODULES", ""),
 		GOUpstreamProxy:  getEnv("GO_UPSTREAM_PROXY", "https://proxy.golang.org"),
+
+		GitAllowedHosts: getEnv("GIT_ALLOWED_HOSTS", "github.com"),
 
 		ControlPlaneURL:        getEnv("CONTROL_PLANE_URL", ""),
 		EdgeCPToken:            getEnv("EDGE_CP_TOKEN", ""),
