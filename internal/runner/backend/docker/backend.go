@@ -17,7 +17,6 @@ import (
 	"github.com/phathdt/buller/internal/models"
 	"github.com/phathdt/buller/internal/runner/agent"
 	"github.com/phathdt/buller/internal/runner/checkout"
-	"github.com/phathdt/buller/internal/runner/publish"
 	"github.com/phathdt/buller/internal/runner/steps"
 	"github.com/phathdt/buller/internal/storage"
 	"github.com/rs/zerolog"
@@ -95,7 +94,7 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 
 	// Check if this is an agent job (uses ./ext/claude-interact)
 	if isAgentJob(workflow, job) {
-		return b.executeAgentJob(ctx, job, workflow)
+		return b.executeAgentJob(ctx, job)
 	}
 
 	// Step 1: Create workspace directory on host
@@ -168,20 +167,17 @@ func (b *DockerBackend) Execute(ctx context.Context, job *models.Job, workflow *
 	}
 
 	// Ensure cleanup happens even on error or timeout
-	keepWorkspace := publish.WorkspaceKept(workflow, job)
 	var containerID string
 	defer func() {
 		if containerID != "" {
-			cleanup(b.client, containerID, networkID, workspaceDir, keepWorkspace, b.logger)
+			cleanup(b.client, containerID, networkID, workspaceDir, b.logger)
 		} else {
 			// If container wasn't created, still clean up network and workspace
 			cleanupCtx := context.Background()
 			if networkID != "" {
 				removeJobNetwork(cleanupCtx, b.client, networkID, b.logger)
 			}
-			if !keepWorkspace {
-				os.RemoveAll(workspaceDir)
-			}
+			os.RemoveAll(workspaceDir)
 		}
 	}()
 
@@ -433,7 +429,7 @@ func isAgentJob(workflow *models.Workflow, job *models.Job) bool {
 }
 
 // executeAgentJob runs a job with agent service integration
-func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job, workflow *models.Workflow) error {
+func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job) error {
 	b.logger.Info().Int64("job_id", job.ID).Msg("executing agent job with claude-interact")
 
 	// Create workspace directory
@@ -441,9 +437,7 @@ func (b *DockerBackend) executeAgentJob(ctx context.Context, job *models.Job, wo
 	if err := os.MkdirAll(workspaceDir, 0755); err != nil {
 		return fmt.Errorf("create workspace: %w", err)
 	}
-	if !publish.WorkspaceKept(workflow, job) {
-		defer os.RemoveAll(workspaceDir)
-	}
+	defer os.RemoveAll(workspaceDir)
 
 	// Find an available port for agent service
 	port := 8080 // TODO: Make this dynamic to avoid conflicts

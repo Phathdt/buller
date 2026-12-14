@@ -25,10 +25,7 @@ const (
 // FIX Bug #3: Uses context.Background() to avoid cancellation issues
 // When a job times out, the parent context is cancelled, but we still need
 // to clean up resources. Using a fresh context ensures cleanup always runs.
-// keepWorkspace suppresses workspace removal so the runner worker can publish
-// git changes from it after the container is gone; the worker removes the
-// directory itself once publishing finishes.
-func cleanup(cli *client.Client, containerID, networkID, workspaceDir string, keepWorkspace bool, logger zerolog.Logger) {
+func cleanup(cli *client.Client, containerID, networkID, workspaceDir string, logger zerolog.Logger) {
 	// Use a fresh, bounded context for cleanup operations so a wedged daemon
 	// cannot block the worker forever.
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
@@ -66,10 +63,8 @@ func cleanup(cli *client.Client, containerID, networkID, workspaceDir string, ke
 		}
 	}
 
-	// Remove workspace directory (unless the worker needs it for publishing)
-	if keepWorkspace {
-		logger.Info().Str("workspace", workspaceDir).Msg("workspace kept for runner publish flow")
-	} else if err := os.RemoveAll(workspaceDir); err != nil {
+	// Remove workspace directory
+	if err := os.RemoveAll(workspaceDir); err != nil {
 		logger.Warn().Err(err).Str("workspace", workspaceDir).Msg("failed to remove workspace")
 	} else {
 		logger.Info().Str("workspace", workspaceDir).Msg("workspace removed")
