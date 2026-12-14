@@ -13,7 +13,8 @@ import (
 func New(v Validator) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		path := c.Path()
-		if path == "/health" || path == "/ready" || path == "/metrics" {
+		if path == "/health" || path == "/ready" || path == "/metrics" || path == "/internal/github-token" ||
+			strings.HasPrefix(path, "/npm/") || strings.HasPrefix(path, "/goproxy/") {
 			return c.Next()
 		}
 

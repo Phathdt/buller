@@ -68,6 +68,31 @@ type Config struct {
 	// Not injected into job containers.
 	GitHubToken string // GITHUB_TOKEN
 
+	// GitHub App credentials — alternative to GITHUB_TOKEN PAT.
+	// When GitHubAppID is set, Edge uses installation tokens instead of a PAT.
+	// GitHubAppPrivateKey accepts raw PEM or base64-encoded PEM (single-line env var).
+	GitHubAppID             string // GITHUB_APP_ID
+	GitHubAppInstallationID string // GITHUB_APP_INSTALLATION_ID
+	GitHubAppPrivateKey     string // GITHUB_APP_PRIVATE_KEY
+
+	// npm registry proxy — credentials are Edge-only, never injected into job
+	// containers. Containers point npm_config_registry at the Edge Gateway
+	// /npm/ prefix instead.
+	NPMToken string // NPM_TOKEN, optional (empty → public-only mode)
+	// NPMPrivateScopes is a comma-separated list of npm scopes (e.g.
+	// "@your-org") for which the Edge injects the NPM bearer token upstream.
+	// When empty, auth is injected for every scoped request.
+	NPMPrivateScopes string // NPM_PRIVATE_SCOPES
+	// NPMUpstreamRegistry is the upstream npm registry base URL.
+	NPMUpstreamRegistry string // NPM_UPSTREAM_REGISTRY
+
+	// Go module proxy — private module prefixes are fetched from GitHub by the
+	// Edge with credential injection; public modules forward to the upstream
+	// proxy. Container env receives GOPROXY/GOPRIVATE/GONOSUMDB only.
+	GOPrivateModules string // GO_PRIVATE_MODULES, comma-separated prefixes
+	// GOUpstreamProxy is the upstream Go module proxy for public modules.
+	GOUpstreamProxy string // GO_UPSTREAM_PROXY
+
 	// Control Plane integration — config sync
 	// ControlPlaneURL is the base URL of the Control Plane API used by the Edge
 	// Gateway config syncer and by the Runner token client.
@@ -114,6 +139,19 @@ type Config struct {
 	// EdgeGatewayURL is the Edge Gateway address injected into job containers as
 	// EDGE_URL alongside EDGE_JWT. Default http://edge-gateway:9090.
 	EdgeGatewayURL string // EDGE_URL
+
+	// Runner-side checkout. CheckoutToken is the GitHub PAT used by the runner
+	// itself when it clones a repository into the job workspace before the job
+	// container starts. It is passed to git via a GIT_ASKPASS helper — never as
+	// process argv and never logged — and is never injected into job container
+	// env (BuildEdgeEnv does not propagate it). When empty the runner skips the
+	// runner-side clone and the in-container checkout action runs as fallback.
+	//
+	// Deprecated: superseded when EDGE_CP_TOKEN and EDGE_URL are both set, in
+	// which case the runner fetches the credential from the Edge Gateway at job
+	// runtime via GET /internal/github-token. This field is kept as a fallback
+	// for deployments without an Edge Gateway.
+	CheckoutToken string // BULLER_CHECKOUT_TOKEN
 }
 
 // Load reads configuration from environment variables
@@ -155,12 +193,24 @@ func Load() *Config {
 		GitHubMCPURL: getEnv("GITHUB_MCP_URL", ""),
 		GitHubToken:  getEnv("GITHUB_TOKEN", ""),
 
+		GitHubAppID:             getEnv("GITHUB_APP_ID", ""),
+		GitHubAppInstallationID: getEnv("GITHUB_APP_INSTALLATION_ID", ""),
+		GitHubAppPrivateKey:     getEnv("GITHUB_APP_PRIVATE_KEY", ""),
+
+		NPMToken:            getEnv("NPM_TOKEN", ""),
+		NPMPrivateScopes:    getEnv("NPM_PRIVATE_SCOPES", ""),
+		NPMUpstreamRegistry: getEnv("NPM_UPSTREAM_REGISTRY", "https://registry.npmjs.org"),
+
+		GOPrivateModules: getEnv("GO_PRIVATE_MODULES", ""),
+		GOUpstreamProxy:  getEnv("GO_UPSTREAM_PROXY", "https://proxy.golang.org"),
+
 		ControlPlaneURL:        getEnv("CONTROL_PLANE_URL", ""),
 		EdgeCPToken:            getEnv("EDGE_CP_TOKEN", ""),
 		EdgeConfigSyncInterval: getEnvDuration("EDGE_CONFIG_SYNC_INTERVAL", 30*time.Second),
 
 		EdgeTokenTTL:   getEnvDuration("EDGE_TOKEN_TTL", 15*time.Minute),
 		EdgeGatewayURL: getEnv("EDGE_URL", "http://edge-gateway:9090"),
+		CheckoutToken:  getEnv("BULLER_CHECKOUT_TOKEN", ""),
 
 		AgentModel:      getEnv("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
 		AgentBaseURL:    getEnv("BULLER_AGENT_BASE_URL", ""),

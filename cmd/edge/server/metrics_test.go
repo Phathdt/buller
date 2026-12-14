@@ -30,7 +30,7 @@ func newMetricsTestServer(t *testing.T) (*server.Server, *telemetry.PrometheusRe
 	rec := telemetry.NewPrometheusRecorder(reg, reg)
 
 	// Generous rate-limit bounds keep the limiter out of the way of tests.
-	s := server.New(cfg, logger, v, rec, nil, nil, security.NewTokenBucketLimiter(1000, 1000))
+	s := server.New(cfg, logger, v, rec, nil, nil, security.NewTokenBucketLimiter(1000, 1000), nil, nil, nil)
 	s.RegisterMetrics(cfg.MetricsPath, rec.Handler())
 	return s, rec
 }

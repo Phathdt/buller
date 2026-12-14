@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/phathdt/buller/cmd/edge/server"
 	"github.com/phathdt/buller/cmd/edge/telemetry"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/config"
+	"github.com/phathdt/buller/internal/github/credential"
 	"github.com/phathdt/buller/internal/llm/gateway"
 	"github.com/phathdt/buller/internal/llm/keys"
 	"github.com/phathdt/buller/internal/llm/providers"
@@ -20,6 +22,8 @@ import (
 	mcpproviders "github.com/phathdt/buller/internal/mcp/providers"
 	githubmcp "github.com/phathdt/buller/internal/mcp/providers/github"
 	"github.com/phathdt/buller/internal/mcp/registry"
+	goproxy "github.com/phathdt/buller/internal/proxy/goproxy"
+	npmproxy "github.com/phathdt/buller/internal/proxy/npm"
 	"github.com/phathdt/buller/internal/security"
 	edgesync "github.com/phathdt/buller/internal/sync"
 	"github.com/prometheus/client_golang/prometheus"
@@ -108,6 +112,22 @@ func Run(ctx context.Context) error {
 		"github": githubAdapter,
 	}
 	mcpGW := mcpgateway.New(mcpRegistry, mcpProviderMap, security.NewArgValidator(), auditor, logger)
+
+	// githubCred is the single credential provider used both by the GitHub token
+	// endpoint and by the Go module proxy handler for private module fetches.
+	// When GITHUB_APP_ID is set, installation tokens are minted via the GitHub
+	// App; otherwise a static PAT is used as fallback.
+	var githubCred credential.Provider
+	if cfg.GitHubAppID != "" {
+		var appErr error
+		githubCred, appErr = credential.NewGitHubAppProvider(cfg.GitHubAppID, cfg.GitHubAppInstallationID, cfg.GitHubAppPrivateKey)
+		if appErr != nil {
+			return fmt.Errorf("github app credential: %w", appErr)
+		}
+	} else {
+		githubCred = credential.NewPATProvider(cfg.GitHubToken)
+	}
+
 	// Config syncer: pulls LLM/MCP provider config from the Control Plane and
 	// updates the router and registry atomically. Disabled when CONTROL_PLANE_URL
 	// is empty; existing static config remains authoritative in that mode.
@@ -127,7 +147,25 @@ func Run(ctx context.Context) error {
 	}, logger)
 	go syncer.Start(ctx)
 
-	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter)
+	// npm registry proxy handler: injects NPM_TOKEN upstream for private
+	// scopes; containers only ever see the /npm/ prefix URL.
+	npmHandler := npmproxy.NewHandler(npmproxy.Config{
+		UpstreamRegistry: cfg.NPMUpstreamRegistry,
+		Token:            cfg.NPMToken,
+		PrivateScopes:    splitCSV(cfg.NPMPrivateScopes),
+	})
+
+	// Go module proxy handler: forwards public module requests to the upstream
+	// proxy and fetches private-prefix modules from GitHub with credential
+	// injection. Shares the GitHub credential provider with the token endpoint.
+	goHandler := goproxy.NewHandler(goproxy.Config{
+		UpstreamProxy:   cfg.GOUpstreamProxy,
+		PrivatePrefixes: splitCSV(cfg.GOPrivateModules),
+		GitHubCred:      githubCred,
+		Logger:          logger,
+	})
+
+	srv := server.New(cfg, logger, validator, recorder, llmGateway, mcpGW, rateLimiter, githubCred, npmHandler, goHandler)
 
 	// Mount /metrics before starting. The auth middleware skips this path so
 	// the Prometheus scraper can reach it without a bearer token.
@@ -145,4 +183,20 @@ func Run(ctx context.Context) error {
 	}()
 
 	return srv.Start(cfg.EdgePort)
+}
+
+// splitCSV splits a comma-separated string into a slice of trimmed, non-empty
+// tokens.  It is used to parse NPM_PRIVATE_SCOPES and GO_PRIVATE_MODULES.
+func splitCSV(s string) []string {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
