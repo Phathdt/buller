@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -129,24 +131,29 @@ func (s *Server) IssueTokenHandler(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid job ID"})
 	}
 
-	// Fetch the job to verify it exists and extract its project context.
+	// Fetch the job to verify it exists and extract its env vars.
 	// org_id and project_id are not in the current jobs table; we use sensible
 	// defaults until the schema is extended with an orgs/projects layer.
-	var exists bool
+	var jobEnvRaw []byte
 	if err := s.db.Pool.QueryRow(c.Context(),
-		`SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1)`, jobID,
-	).Scan(&exists); err != nil {
+		`SELECT env_vars FROM jobs WHERE id = $1`, jobID,
+	).Scan(&jobEnvRaw); err != nil {
 		s.logger.Error().Err(err).Int64("job_id", jobID).Msg("issue token: check job exists")
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to issue token"})
-	}
-	if !exists {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Job not found"})
 	}
+	jobEnv := map[string]string{}
+	if len(jobEnvRaw) > 0 {
+		if err := json.Unmarshal(jobEnvRaw, &jobEnv); err != nil {
+			// A malformed env_vars blob must not block token issuance; treat it
+			// as no env so the job still runs without push/PR claims.
+			s.logger.Warn().Err(err).Int64("job_id", jobID).Msg("issue token: parse job env_vars")
+			jobEnv = map[string]string{}
+		}
+	}
 
-	// Collect allowed LLM provider aliases from project bindings.
-	// Until job rows carry a project_id column, we return all enabled providers
-	// so that existing jobs can use the edge without schema changes.
-	allowedProviders, toolPerms, err := s.resolveJobProviders(c, jobID)
+	// Collect allowed provider aliases from project bindings (LLM and MCP),
+	// merging github write permission when the job opts in to BULLER_PUSH_CHANGES.
+	allowedProviders, toolPerms, err := s.resolveJobProviders(c, jobID, jobEnv)
 	if err != nil {
 		s.logger.Error().Err(err).Int64("job_id", jobID).Msg("issue token: resolve providers")
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to resolve providers"})
@@ -175,22 +182,82 @@ func (s *Server) IssueTokenHandler(c fiber.Ctx) error {
 
 // resolveJobProviders fetches provider and binding rows for a job and reduces
 // them to the allowed provider aliases and tool permission map encoded in the
-// execution token.
-func (s *Server) resolveJobProviders(c fiber.Ctx, _ int64) ([]string, map[string]string, error) {
-	providers, err := s.fetchLLMProviders(c)
+// execution token. jobEnv is the job's env_vars and is used to grant github
+// write permission when the job opts in to BULLER_PUSH_CHANGES=true.
+func (s *Server) resolveJobProviders(c fiber.Ctx, _ int64, jobEnv map[string]string) ([]string, map[string]string, error) {
+	llmProviders, err := s.fetchLLMProviders(c)
 	if err != nil {
 		return nil, nil, err
 	}
-	bindings, err := s.fetchLLMBindings(c)
+	llmBindings, err := s.fetchLLMBindings(c)
 	if err != nil {
 		return nil, nil, err
 	}
-	allowed, perms := resolveAllowedProviders(providers, bindings)
+	mcpProviders, err := s.fetchMCPProviders(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	mcpBindings, err := s.fetchMCPBindings(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	allowed, perms := resolveJobClaims(llmProviders, llmBindings, mcpProviders, mcpBindings, jobEnv)
 	return allowed, perms, nil
 }
 
-// resolveAllowedProviders derives token claims input from provider and binding
-// rows. It is pure so authorization behavior can be unit-tested without a DB.
+// resolveJobClaims derives token claims from LLM providers/bindings, MCP
+// providers/bindings, and the job's env vars. It is pure so authorization
+// behavior can be unit-tested without a DB.
+//
+// LLM claim rules (unchanged):
+//   - only enabled providers may appear in allowed_providers
+//   - explicit bindings restrict to bound providers with binding permission
+//   - no bindings: all enabled providers with "read"
+//
+// MCP / GitHub write rule:
+//   - when BULLER_PUSH_CHANGES is truthy in jobEnv, the "github" alias is
+//     added to allowed_providers with tool_permissions["github"] = "write",
+//     provided an enabled MCP provider with alias "github" exists.
+func resolveJobClaims(
+	llmProviders []edgesync.LLMProviderEntry,
+	llmBindings []edgesync.ProjectLLMBindingEntry,
+	mcpProviders []edgesync.MCPProviderEntry,
+	_ []edgesync.ProjectMCPBindingEntry,
+	jobEnv map[string]string,
+) ([]string, map[string]string) {
+	allowed, perms := resolveAllowedProviders(llmProviders, llmBindings)
+
+	// Grant github write when the job opts in to the push flow and there is an
+	// enabled MCP provider with alias "github".
+	if isTruthyEnv(jobEnv["BULLER_PUSH_CHANGES"]) && hasEnabledMCPProvider(mcpProviders, "github") {
+		if !slices.Contains(allowed, "github") {
+			allowed = append(allowed, "github")
+		}
+		perms["github"] = "write"
+		sort.Strings(allowed)
+	}
+
+	return allowed, perms
+}
+
+// hasEnabledMCPProvider reports whether providers contains an enabled entry
+// with the given alias.
+func hasEnabledMCPProvider(providers []edgesync.MCPProviderEntry, alias string) bool {
+	for _, p := range providers {
+		if p.Alias == alias && p.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func isTruthyEnv(v string) bool {
+	switch v {
+	case "1", "true", "yes", "on", "TRUE", "YES", "ON":
+		return true
+	}
+	return false
+}
 //
 // Rules:
 //   - only enabled providers may appear in allowed_providers

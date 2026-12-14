@@ -52,13 +52,26 @@ export function createApp(agent: MessageHandler): Express {
 function main(): void {
   const port = Number(process.env.PORT ?? 8080);
   const workspace = process.env.WORKSPACE_DIR ?? DEFAULT_WORKSPACE;
-  const model = process.env.CLAUDE_MODEL || undefined;
+  // ANTHROPIC_MODEL is the canonical var injected by the Buller runner;
+  // CLAUDE_MODEL is accepted as a fallback for backwards compatibility.
+  const model = process.env.ANTHROPIC_MODEL || process.env.CLAUDE_MODEL || undefined;
+  // EDGE_URL and EDGE_JWT are injected by the runner when the container runs
+  // inside the Buller Edge Gateway. When both are present the agent SDK is
+  // pointed at the Edge MCP endpoint so GitHub tools are available without
+  // any GitHub credentials in the container.
+  const edgeUrl = process.env.EDGE_URL || undefined;
+  const edgeToken =
+    process.env.EDGE_JWT ||
+    process.env.ANTHROPIC_AUTH_TOKEN ||
+    process.env.ANTHROPIC_API_KEY ||
+    undefined;
 
-  const agent = new Agent({ workspace, model });
+  const agent = new Agent({ workspace, model, edgeUrl, edgeToken });
   const app = createApp(agent);
 
   app.listen(port, () => {
-    console.log(`agent service listening on :${port} (workspace: ${workspace})`);
+    const mcpStatus = edgeUrl ? `mcp: ${edgeUrl}/mcp` : "mcp: disabled";
+    console.log(`agent service listening on :${port} (workspace: ${workspace}, ${mcpStatus})`);
   });
 }
 

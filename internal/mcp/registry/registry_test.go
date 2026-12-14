@@ -77,6 +77,27 @@ func TestRegister_Idempotent_Overwrite(t *testing.T) {
 	require.Equal(t, "v2", entry.Definition.Description)
 }
 
+func TestListForProviders_DeterministicOrder(t *testing.T) {
+	r := registry.New()
+	r.Register("github", githubTools())
+
+	var first []protocol.Tool
+	for i := range 20 {
+		got := r.ListForProviders([]string{"github"})
+		if i == 0 {
+			first = got
+			continue
+		}
+		require.Equal(t, first, got, "iteration %d produced a different tool order", i)
+	}
+
+	names := make([]string, len(first))
+	for i, tool := range first {
+		names[i] = tool.Name
+	}
+	require.IsIncreasing(t, names)
+}
+
 func TestIsWriteOp(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -88,9 +109,15 @@ func TestIsWriteOp(t *testing.T) {
 		{"push_commit", true},
 		{"merge_pull_request", true},
 		{"send_message", true},
+		{"add_comment", true},
+		{"add_labels", true},
+		{"edit_issue", true},
+		{"close_issue", true},
+		{"remove_assignee", true},
 		{"get_file_contents", false},
 		{"list_issues", false},
 		{"search_code", false},
+		{"list_branches", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

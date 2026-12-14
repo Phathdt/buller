@@ -77,8 +77,8 @@ func (r *ToolRegistry) ReplaceProvider(providerAlias string, tools []protocol.To
 
 // ListForProviders returns the namespaced tool definitions for every provider
 // whose alias appears in allowed. Tools from providers not in allowed are
-// excluded. The result order is deterministic within each provider but
-// cross-provider order follows the order of allowed.
+// excluded. The result order is deterministic: providers are visited in the
+// order of allowed, and tools within each provider are sorted by name.
 func (r *ToolRegistry) ListForProviders(allowed []string) []protocol.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -86,11 +86,16 @@ func (r *ToolRegistry) ListForProviders(allowed []string) []protocol.Tool {
 	var out []protocol.Tool
 	for _, alias := range allowed {
 		prefix := alias + "__"
+		var bucket []protocol.Tool
 		for ns, entry := range r.tools {
 			if strings.HasPrefix(ns, prefix) {
-				out = append(out, entry.Definition)
+				bucket = append(bucket, entry.Definition)
 			}
 		}
+		slices.SortFunc(bucket, func(a, b protocol.Tool) int {
+			return strings.Compare(a.Name, b.Name)
+		})
+		out = append(out, bucket...)
 	}
 	return out
 }
@@ -123,6 +128,7 @@ func IsWriteOp(upstreamName string) bool {
 // as requiring tool_permissions["provider"] == "write" in the execution token.
 var writeKeywords = []string{
 	"create", "update", "delete", "push", "merge", "send",
+	"add", "edit", "close", "remove", "label", "assign", "comment",
 }
 
 // AllowedProviders returns whether provider is in the allowed slice.
