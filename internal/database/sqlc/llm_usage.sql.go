@@ -11,6 +11,118 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getLLMUsageByJob = `-- name: GetLLMUsageByJob :many
+SELECT
+  provider,
+  model,
+  COUNT(*)::bigint                            AS request_count,
+  COALESCE(SUM(input_tokens), 0)::bigint      AS input_tokens,
+  COALESCE(SUM(output_tokens), 0)::bigint     AS output_tokens,
+  COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+  COALESCE(SUM(cache_read_tokens), 0)::bigint  AS cache_read_tokens,
+  COALESCE(SUM(cost_usd), 0)::float8          AS cost_usd
+FROM llm_usage_records
+WHERE job_id = $1
+GROUP BY provider, model
+ORDER BY cost_usd DESC
+`
+
+type GetLLMUsageByJobRow struct {
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	RequestCount     int64   `json:"request_count"`
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CostUsd          float64 `json:"cost_usd"`
+}
+
+func (q *Queries) GetLLMUsageByJob(ctx context.Context, jobID string) ([]GetLLMUsageByJobRow, error) {
+	rows, err := q.db.Query(ctx, getLLMUsageByJob, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetLLMUsageByJobRow{}
+	for rows.Next() {
+		var i GetLLMUsageByJobRow
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Model,
+			&i.RequestCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheWriteTokens,
+			&i.CacheReadTokens,
+			&i.CostUsd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getLLMUsageByOrg = `-- name: GetLLMUsageByOrg :many
+SELECT
+  provider,
+  model,
+  COUNT(*)::bigint                            AS request_count,
+  COALESCE(SUM(input_tokens), 0)::bigint      AS input_tokens,
+  COALESCE(SUM(output_tokens), 0)::bigint     AS output_tokens,
+  COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+  COALESCE(SUM(cache_read_tokens), 0)::bigint  AS cache_read_tokens,
+  COALESCE(SUM(cost_usd), 0)::float8          AS cost_usd
+FROM llm_usage_records
+WHERE org_id = $1
+GROUP BY provider, model
+ORDER BY cost_usd DESC
+`
+
+type GetLLMUsageByOrgRow struct {
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	RequestCount     int64   `json:"request_count"`
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CostUsd          float64 `json:"cost_usd"`
+}
+
+func (q *Queries) GetLLMUsageByOrg(ctx context.Context, orgID string) ([]GetLLMUsageByOrgRow, error) {
+	rows, err := q.db.Query(ctx, getLLMUsageByOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetLLMUsageByOrgRow{}
+	for rows.Next() {
+		var i GetLLMUsageByOrgRow
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Model,
+			&i.RequestCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheWriteTokens,
+			&i.CacheReadTokens,
+			&i.CostUsd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertLLMUsageRecord = `-- name: InsertLLMUsageRecord :exec
 INSERT INTO llm_usage_records (
   job_id, org_id, provider, model,
