@@ -2,6 +2,7 @@
 package router
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"sync"
@@ -77,4 +78,27 @@ func (r *ModelRouter) Snapshot() map[string]Route {
 	out := make(map[string]Route, len(r.routes))
 	maps.Copy(out, r.routes)
 	return out
+}
+
+// ParseModelRoutes decodes a JSON alias → {provider, model} map, as supplied
+// via EDGE_MODEL_ROUTES. Each entry maps a public alias callers request to
+// the upstream provider and model name the gateway forwards. Example:
+//
+//	{"claude-sonnet-5-5":{"provider":"anthropic","model":"my-sonnet"}}
+//
+// An empty input yields an empty (non-nil) map.
+func ParseModelRoutes(raw string) (map[string]Route, error) {
+	out := map[string]Route{}
+	if raw == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("router: parse model routes: %w", err)
+	}
+	for alias, route := range out {
+		if route.Provider == "" || route.Model == "" {
+			return nil, fmt.Errorf("router: route for alias %q must set both provider and model", alias)
+		}
+	}
+	return out, nil
 }

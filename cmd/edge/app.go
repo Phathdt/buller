@@ -52,6 +52,13 @@ func Run(ctx context.Context) error {
 	// Anthropic adapter translates OpenAI-compatible requests for /v1/messages.
 	// cfg.AnthropicAPIKey is deliberately NOT forwarded into job containers.
 	modelRouter := router.New()
+	if cfg.EdgeModelRoutes != "" {
+		staticRoutes, err := router.ParseModelRoutes(cfg.EdgeModelRoutes)
+		if err != nil {
+			return fmt.Errorf("EDGE_MODEL_ROUTES: %w", err)
+		}
+		modelRouter.SetRoutes(staticRoutes)
+	}
 	keyStore := keys.NewEnvKeyStore()
 	anthropicAdapter := anthropic.New()
 	if cfg.AnthropicBaseURL != "" {

@@ -52,6 +52,13 @@ type Config struct {
 	AnthropicAPIKey  string // ANTHROPIC_API_KEY — only present in Edge Gateway env, never injected into job containers
 	AnthropicBaseURL string // ANTHROPIC_BASE_URL, optional override for the upstream base URL
 
+	// EdgeModelRoutes is a JSON map of model alias → {provider, model} overrides
+	// loaded at startup. Use this to remap a public alias (e.g. "claude-sonnet-5-5")
+	// to a different upstream model name (e.g. "my-sonnet") without touching the
+	// Control Plane. Merged over built-in defaults; CP sync routes take precedence.
+	// Format: {"claude-sonnet-5-5":{"provider":"anthropic","model":"my-sonnet"}}
+	EdgeModelRoutes string // EDGE_MODEL_ROUTES (JSON), optional
+
 	// MCP Gateway — GitHub MCP provider
 	// GitHubMCPURL is the URL of the upstream GitHub MCP server (e.g. http://github-mcp:8080).
 	// When empty the GitHub adapter runs in stub mode.
@@ -143,6 +150,7 @@ func Load() *Config {
 
 		AnthropicAPIKey:  getEnv("ANTHROPIC_API_KEY", ""),
 		AnthropicBaseURL: getEnv("ANTHROPIC_BASE_URL", ""),
+		EdgeModelRoutes:  getEnv("EDGE_MODEL_ROUTES", ""),
 
 		GitHubMCPURL: getEnv("GITHUB_MCP_URL", ""),
 		GitHubToken:  getEnv("GITHUB_TOKEN", ""),

@@ -45,3 +45,47 @@ func TestRouter_ExtraRoutes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "claude-sonnet-5-20250929", route.Model)
 }
+
+func TestParseModelRoutes_Empty(t *testing.T) {
+	routes, err := router.ParseModelRoutes("")
+	require.NoError(t, err)
+	require.NotNil(t, routes)
+	require.Empty(t, routes)
+}
+
+func TestParseModelRoutes_Valid(t *testing.T) {
+	raw := `{"claude-sonnet-5-5":{"provider":"anthropic","model":"my-sonnet"}}`
+	routes, err := router.ParseModelRoutes(raw)
+	require.NoError(t, err)
+	require.Equal(t, router.Route{Provider: "anthropic", Model: "my-sonnet"}, routes["claude-sonnet-5-5"])
+}
+
+func TestParseModelRoutes_MissingField(t *testing.T) {
+	_, err := router.ParseModelRoutes(`{"claude-sonnet-5-5":{"provider":"anthropic"}}`)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "provider and model")
+}
+
+func TestParseModelRoutes_BadJSON(t *testing.T) {
+	_, err := router.ParseModelRoutes(`not-json`)
+	require.Error(t, err)
+}
+
+func TestParseModelRoutes_AppliedToRouter(t *testing.T) {
+	raw := `{"claude-sonnet-5-5":{"provider":"anthropic","model":"my-sonnet"}}`
+	routes, err := router.ParseModelRoutes(raw)
+	require.NoError(t, err)
+
+	r := router.New()
+	r.SetRoutes(routes)
+
+	// alias "claude-sonnet-5-5" now maps to upstream "my-sonnet"
+	route, err := r.Resolve("claude-sonnet-5-5")
+	require.NoError(t, err)
+	require.Equal(t, "my-sonnet", route.Model)
+	require.Equal(t, "anthropic", route.Provider)
+
+	// other defaults still resolve
+	_, err = r.Resolve("claude-opus-5-5")
+	require.NoError(t, err)
+}
