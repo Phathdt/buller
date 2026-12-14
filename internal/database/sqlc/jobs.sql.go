@@ -46,7 +46,7 @@ WHERE id = (
   FOR UPDATE SKIP LOCKED
   LIMIT 1
 )
-RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port
+RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port, updated_at
 `
 
 type ClaimJobParams struct {
@@ -89,6 +89,7 @@ func (q *Queries) ClaimJob(ctx context.Context, arg ClaimJobParams) (Job, error)
 		&i.ApprovedAt,
 		&i.ContainerHost,
 		&i.ContainerPort,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -121,7 +122,7 @@ INSERT INTO jobs (
 ) VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
-RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port
+RETURNING id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port, updated_at
 `
 
 type CreateJobParams struct {
@@ -185,6 +186,7 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, erro
 		&i.ApprovedAt,
 		&i.ContainerHost,
 		&i.ContainerPort,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -221,7 +223,7 @@ func (q *Queries) CreateLog(ctx context.Context, arg CreateLogParams) error {
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port, updated_at FROM jobs
 WHERE id = $1
 `
 
@@ -260,12 +262,13 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 		&i.ApprovedAt,
 		&i.ContainerHost,
 		&i.ContainerPort,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getJobsWaitingApproval = `-- name: GetJobsWaitingApproval :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port, updated_at FROM jobs
 WHERE approval_required = true
   AND status = 'waiting_approval'
 ORDER BY created_at DESC
@@ -312,6 +315,7 @@ func (q *Queries) GetJobsWaitingApproval(ctx context.Context) ([]Job, error) {
 			&i.ApprovedAt,
 			&i.ContainerHost,
 			&i.ContainerPort,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -459,7 +463,7 @@ func (q *Queries) Heartbeat(ctx context.Context, arg HeartbeatParams) error {
 }
 
 const listJobs = `-- name: ListJobs :many
-SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port FROM jobs
+SELECT id, name, workflow_yaml, labels, env_vars, status, attempt, max_attempts, last_error, priority, scheduled_at, timeout_seconds, lease_until, runner_id, created_at, started_at, completed_at, workflow_run_id, job_name, needs, secrets, agent_session_id, last_activity_at, phase, planning_artifacts, implementation_pr_url, approval_required, approved_by, approved_at, container_host, container_port, updated_at FROM jobs
 WHERE ($3::text IS NULL OR status = $3::text)
 ORDER BY created_at DESC
 LIMIT $1
@@ -513,6 +517,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 			&i.ApprovedAt,
 			&i.ContainerHost,
 			&i.ContainerPort,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

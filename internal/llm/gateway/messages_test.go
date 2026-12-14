@@ -119,6 +119,49 @@ func TestServeMessages_UsageRecorded(t *testing.T) {
 	require.Equal(t, "job-1", rec.records[0].JobID)
 }
 
+func TestServeMessages_TokensExtracted_Streaming(t *testing.T) {
+	sseBody := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":10,\"cache_read_input_tokens\":2}}}\n" +
+		"\n" +
+		"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n" +
+		"\n" +
+		"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":50}}\n" +
+		"\n" +
+		"data: [DONE]\n"
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(sseBody))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	rec := &stubRecorder{}
+	ssrf := &security.SSRFGuard{AllowLocalhost: true}
+	gw := buildGatewaySecured(t, upstream, rec, ssrf, nil)
+
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`
+	r := requestMessages(t, body, makeClaims([]string{"anthropic"}))
+	w := httptest.NewRecorder()
+
+	gw.ServeMessages(w, r)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// All SSE lines must be forwarded to the client.
+	require.Equal(t, sseBody, w.Body.String())
+
+	require.Len(t, rec.records, 1)
+	got := rec.records[0]
+	require.Equal(t, 100, got.InputTokens)
+	require.Equal(t, 50, got.OutputTokens)
+	require.Equal(t, 10, got.CacheWriteTokens)
+	require.Equal(t, 2, got.CacheReadTokens)
+	require.Greater(t, got.CostUSD, 0.0)
+}
+
 func TestServeMessages_SSRFBlocked(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("upstream must not be called when SSRF guard blocks the request")

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phathdt/buller/internal/auth"
 	"github.com/phathdt/buller/internal/llm/keys"
+	"github.com/phathdt/buller/internal/llm/pricing"
 	"github.com/phathdt/buller/internal/llm/providers"
 	"github.com/phathdt/buller/internal/llm/router"
 	"github.com/phathdt/buller/internal/llm/usage"
@@ -187,22 +188,33 @@ func (g *LLMGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	// Wrap w to capture the status code for the usage record.
-	rw := &statusCapture{ResponseWriter: w, code: http.StatusOK}
+	// Wrap w to capture the status code and extract token usage from the
+	// proxied response body.
+	rw := newBodyTee(w)
 	proxy.ServeHTTP(rw, r)
 
 	latencyMs := time.Since(start).Milliseconds()
 
-	// 10. Record usage and emit audit event.
+	// 10. Record usage (tokens + computed cost) and emit audit event.
+	in, out, cacheW, cacheR := rw.Tokens()
+	var costUSD float64
+	if p, ok := pricing.PriceForModel(route.Model); ok {
+		costUSD = pricing.Calculate(p, in, out, cacheW, cacheR)
+	}
 	g.recorder.Record(usage.UsageRecord{
-		Provider:   route.Provider,
-		Model:      route.Model,
-		LatencyMs:  latencyMs,
-		StatusCode: rw.code,
-		JobID:      claims.JobID,
-		OrgID:      claims.OrgID,
+		Provider:         route.Provider,
+		Model:            route.Model,
+		InputTokens:      in,
+		OutputTokens:     out,
+		CacheWriteTokens: cacheW,
+		CacheReadTokens:  cacheR,
+		CostUSD:          costUSD,
+		LatencyMs:        latencyMs,
+		StatusCode:       rw.StatusCode(),
+		JobID:            claims.JobID,
+		OrgID:            claims.OrgID,
 	})
-	g.emitAuditEvent(traceID, claims, route.Provider, route.Model, rw.code, latencyMs, false, "")
+	g.emitAuditEvent(traceID, claims, route.Provider, route.Model, rw.StatusCode(), latencyMs, false, "")
 }
 
 // emitAuditEvent writes a structured audit entry for this request. It never
@@ -225,24 +237,8 @@ func (g *LLMGateway) emitAuditEvent(traceID string, claims *auth.ExecutionClaims
 	})
 }
 
-// statusCapture wraps http.ResponseWriter to record the status code set by
-// the proxy, and forwards Flush() calls so SSE chunks are not buffered.
-type statusCapture struct {
-	http.ResponseWriter
-	code int
-}
-
-func (s *statusCapture) WriteHeader(code int) {
-	s.code = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
-// Flush implements http.Flusher so httputil.ReverseProxy can flush SSE chunks.
-func (s *statusCapture) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
+// statusCapture is removed: bodyTee (body_tee.go) captures the status code,
+// forwards Flush for SSE, and additionally extracts token usage.
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
