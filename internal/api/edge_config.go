@@ -218,6 +218,17 @@ func (s *Server) resolveJobProviders(c fiber.Ctx, _ int64, jobEnv map[string]str
 //   - when BULLER_PUSH_CHANGES is truthy in jobEnv, the "github" alias is
 //     added to allowed_providers with tool_permissions["github"] = "write",
 //     provided an enabled MCP provider with alias "github" exists.
+//
+// Notion / Jira read rules:
+//   - when BULLER_USE_NOTION is truthy in jobEnv and an enabled MCP provider
+//     with alias "notion" exists, "notion" is added with permission "read".
+//   - when BULLER_USE_JIRA is truthy in jobEnv and an enabled MCP provider
+//     with alias "jira" exists, "jira" is added with permission "read".
+const (
+	envUseNotion = "BULLER_USE_NOTION"
+	envUseJira   = "BULLER_USE_JIRA"
+)
+
 func resolveJobClaims(
 	llmProviders []edgesync.LLMProviderEntry,
 	llmBindings []edgesync.ProjectLLMBindingEntry,
@@ -234,6 +245,24 @@ func resolveJobClaims(
 			allowed = append(allowed, "github")
 		}
 		perms["github"] = "write"
+		sort.Strings(allowed)
+	}
+
+	// Grant notion read when the job opts in and an enabled notion provider exists.
+	if isTruthyEnv(jobEnv[envUseNotion]) && hasEnabledMCPProvider(mcpProviders, "notion") {
+		if !slices.Contains(allowed, "notion") {
+			allowed = append(allowed, "notion")
+		}
+		perms["notion"] = "read"
+		sort.Strings(allowed)
+	}
+
+	// Grant jira read when the job opts in and an enabled jira provider exists.
+	if isTruthyEnv(jobEnv[envUseJira]) && hasEnabledMCPProvider(mcpProviders, "jira") {
+		if !slices.Contains(allowed, "jira") {
+			allowed = append(allowed, "jira")
+		}
+		perms["jira"] = "read"
 		sort.Strings(allowed)
 	}
 
