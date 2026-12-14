@@ -68,6 +68,16 @@ type Config struct {
 	// Not injected into job containers.
 	GitHubToken string // GITHUB_TOKEN
 
+	// NotionMCPURL is the URL of the upstream Notion MCP server (e.g. http://notion-mcp:3000).
+	// When empty the adapter runs in stub mode.
+	// Not injected into job containers.
+	NotionMCPURL string // NOTION_MCP_URL, optional
+
+	// JiraMCPURL is the URL of the upstream Jira MCP server (e.g. http://jira-mcp:3001).
+	// When empty the adapter runs in stub mode.
+	// Not injected into job containers.
+	JiraMCPURL string // JIRA_MCP_URL, optional
+
 	// GitHub App credentials — alternative to GITHUB_TOKEN PAT.
 	// When GitHubAppID is set, Edge uses installation tokens instead of a PAT.
 	// GitHubAppPrivateKey accepts raw PEM or base64-encoded PEM (single-line env var).
@@ -204,6 +214,9 @@ func Load() *Config {
 		GitHubAppID:             getEnv("GITHUB_APP_ID", ""),
 		GitHubAppInstallationID: getEnv("GITHUB_APP_INSTALLATION_ID", ""),
 		GitHubAppPrivateKey:     getEnv("GITHUB_APP_PRIVATE_KEY", ""),
+
+		NotionMCPURL: getEnv("NOTION_MCP_URL", ""),
+		JiraMCPURL:   getEnv("JIRA_MCP_URL", ""),
 
 		NPMToken:            getEnv("NPM_TOKEN", ""),
 		NPMPrivateScopes:    getEnv("NPM_PRIVATE_SCOPES", ""),

@@ -182,6 +182,94 @@ func TestResolveJobClaims_PushOptIn_AlreadyAllowed_StillWrite(t *testing.T) {
 	require.Equal(t, "write", perms["github"])
 }
 
+func TestResolveJobClaims_NotionOptIn_AddsNotionRead(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-2", Alias: "notion", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_USE_NOTION": "1",
+	})
+
+	require.Equal(t, []string{"anthropic", "notion"}, allowed)
+	require.Equal(t, "read", perms["notion"])
+}
+
+func TestResolveJobClaims_NotionOptIn_WithoutProvider_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-2", Alias: "notion", Enabled: false}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_USE_NOTION": "true",
+	})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "notion")
+}
+
+func TestResolveJobClaims_NoNotionOptIn_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-2", Alias: "notion", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "notion")
+}
+
+func TestResolveJobClaims_JiraOptIn_AddsJiraRead(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-3", Alias: "jira", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_USE_JIRA": "1",
+	})
+
+	require.Equal(t, []string{"anthropic", "jira"}, allowed)
+	require.Equal(t, "read", perms["jira"])
+}
+
+func TestResolveJobClaims_JiraOptIn_WithoutProvider_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-3", Alias: "jira", Enabled: false}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_USE_JIRA": "yes",
+	})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "jira")
+}
+
+func TestResolveJobClaims_NoJiraOptIn_NoGrant(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{{ID: "m-3", Alias: "jira", Enabled: true}}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{})
+
+	require.Equal(t, []string{"anthropic"}, allowed)
+	require.NotContains(t, perms, "jira")
+}
+
+func TestResolveJobClaims_AllThreeOptIns_AllGranted(t *testing.T) {
+	llm := []edgesync.LLMProviderEntry{{ID: "id-a", Alias: "anthropic", Enabled: true}}
+	mcp := []edgesync.MCPProviderEntry{
+		{ID: "m-1", Alias: "github", Enabled: true},
+		{ID: "m-2", Alias: "notion", Enabled: true},
+		{ID: "m-3", Alias: "jira", Enabled: true},
+	}
+
+	allowed, perms := resolveJobClaims(llm, nil, mcp, nil, map[string]string{
+		"BULLER_PUSH_CHANGES": "true",
+		"BULLER_USE_NOTION":   "true",
+		"BULLER_USE_JIRA":     "true",
+	})
+
+	require.Equal(t, []string{"anthropic", "github", "jira", "notion"}, allowed)
+	require.Equal(t, "write", perms["github"])
+	require.Equal(t, "read", perms["notion"])
+	require.Equal(t, "read", perms["jira"])
+}
+
 func TestServiceAuthRejectsWrongToken(t *testing.T) {
 	app := fiber.New()
 	t.Cleanup(func() { _ = app.Shutdown() })

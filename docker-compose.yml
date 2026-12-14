@@ -167,6 +167,16 @@ services:
       # GITHUB_APP_INSTALLATION_ID: "${GITHUB_APP_INSTALLATION_ID:-}"
       # GITHUB_APP_PRIVATE_KEY: "${GITHUB_APP_PRIVATE_KEY:-}"
 
+      # MCP Gateway upstream — Notion MCP server. When NOTION_MCP_URL is empty
+      # the adapter runs in stub mode. The Notion credential lives in the
+      # notion-mcp service, not here.
+      NOTION_MCP_URL: "http://notion-mcp:3000"
+
+      # MCP Gateway upstream — Jira MCP server. When JIRA_MCP_URL is empty
+      # the adapter runs in stub mode. The Jira credential lives in the
+      # jira-mcp service, not here.
+      JIRA_MCP_URL: "http://jira-mcp:3001"
+
       # npm registry proxy — Edge-only credentials for private scopes.
       NPM_TOKEN: "${NPM_TOKEN:-}"
       NPM_PRIVATE_SCOPES: "${NPM_PRIVATE_SCOPES:-}"
@@ -199,6 +209,32 @@ services:
       GITHUB_TOOLSETS: "repos,issues,pull_requests"
     expose:
       - "8843"
+    restart: unless-stopped
+    networks:
+      - buller-network
+
+  notion-mcp:
+    # Notion MCP server (@notionhq/notion-mcp-server). Holds the Notion
+    # integration token server-side; job containers never see Notion
+    # credentials — they call the Edge MCP gateway with their execution JWT.
+    image: node:22-alpine
+    command: ["npx", "-y", "@notionhq/notion-mcp-server"]
+    environment:
+      - OPENAPI_MCP_HEADERS={"Authorization":"Bearer ${NOTION_TOKEN}","Notion-Version":"2022-06-28"}
+    expose:
+      - "3000"
+    restart: unless-stopped
+    networks:
+      - buller-network
+
+  jira-mcp:
+    # Jira MCP server (mcp-atlassian). Holds the Jira credentials server-side;
+    # job containers never see Jira credentials — they call the Edge MCP
+    # gateway with their execution JWT instead.
+    image: node:22-alpine
+    command: ["npx", "-y", "mcp-atlassian", "--jira-url=${JIRA_URL}", "--jira-username=${JIRA_EMAIL}", "--jira-api-token=${JIRA_API_TOKEN}", "--transport=http", "--port=3001"]
+    expose:
+      - "3001"
     restart: unless-stopped
     networks:
       - buller-network

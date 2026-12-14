@@ -21,6 +21,8 @@ import (
 	mcpgateway "github.com/phathdt/buller/internal/mcp/gateway"
 	mcpproviders "github.com/phathdt/buller/internal/mcp/providers"
 	githubmcp "github.com/phathdt/buller/internal/mcp/providers/github"
+	jiramcp "github.com/phathdt/buller/internal/mcp/providers/jira"
+	notionmcp "github.com/phathdt/buller/internal/mcp/providers/notion"
 	"github.com/phathdt/buller/internal/mcp/registry"
 	goproxy "github.com/phathdt/buller/internal/proxy/goproxy"
 	npmproxy "github.com/phathdt/buller/internal/proxy/npm"
@@ -96,6 +98,9 @@ func Run(ctx context.Context) error {
 	// MCP Gateway stack.
 	// githubAdapter runs in stub mode when GITHUB_MCP_URL is empty.
 	githubAdapter := githubmcp.NewAdapter(cfg.GitHubMCPURL, cfg.GitHubToken, logger)
+	// notionAdapter and jiraAdapter run in stub mode when their MCP URL is empty.
+	notionAdapter := notionmcp.NewAdapter(cfg.NotionMCPURL, logger)
+	jiraAdapter := jiramcp.NewAdapter(cfg.JiraMCPURL, logger)
 	mcpRegistry := registry.New()
 	// Populate registry from each provider at startup. A failure to list tools
 	// is non-fatal: the gateway starts with an empty list for that provider and
@@ -109,8 +114,22 @@ func Run(ctx context.Context) error {
 	} else {
 		mcpRegistry.Register("github", githubTools)
 	}
+	notionTools, err := notionAdapter.ListTools(startupCtx)
+	if err != nil {
+		logger.Warn().Err(err).Msg("failed to populate Notion MCP tools at startup; tool list will be empty until restart")
+	} else {
+		mcpRegistry.Register("notion", notionTools)
+	}
+	jiraTools, err := jiraAdapter.ListTools(startupCtx)
+	if err != nil {
+		logger.Warn().Err(err).Msg("failed to populate Jira MCP tools at startup; tool list will be empty until restart")
+	} else {
+		mcpRegistry.Register("jira", jiraTools)
+	}
 	mcpProviderMap := map[string]mcpproviders.MCPProvider{
 		"github": githubAdapter,
+		"notion": notionAdapter,
+		"jira":   jiraAdapter,
 	}
 	mcpGW := mcpgateway.New(mcpRegistry, mcpProviderMap, security.NewArgValidator(), auditor, logger)
 
